@@ -3,7 +3,7 @@
 **Serverless Core Hub, Central DynamoDB Auto-Discovery Table & Live Web Console ($0/hr Idle Cost) for Serenity-Ops.**
 
 [![Terraform](https://img.shields.io/badge/Terraform-%3E%3D_1.10-7B42BC?style=flat-square&logo=terraform&logoColor=white)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/README.md)
-[![AWS](https://img.shields.io/badge/AWS-DynamoDB_%7C_CloudFront_OAC_%7C_Lambda_ARM64-FF9900?style=flat-square&logo=amazon-web-services&logoColor=white)](https://aws.amazon.com/)
+[![AWS](https://img.shields.io/badge/AWS-DynamoDB_%7C_CloudFront_OAC_%7C_Cognito_%7C_Lambda_ARM64-FF9900?style=flat-square&logo=amazon-web-services&logoColor=white)](https://aws.amazon.com/)
 
 `source = "e-serenity/serenity-ops/aws//modules/serenity-core"`
 
@@ -26,14 +26,37 @@ module "serenity_core" {
   project_name                   = "serenity-ops"
   environment                    = "prod"
   region                         = "eu-west-3"
-  dashboard_allowed_ips          = ["203.0.113.10/32"]
-  dashboard_auth_mode            = "cognito" # default
-  dashboard_cognito_admin_emails = ["ops@example.com"]
+  dashboard_allowed_ips          = ["203.0.113.10/32"] # Fail-closed by default ([] returns 403)
+  dashboard_auth_mode            = "cognito"           # default
+  dashboard_cognito_admin_emails = ["ops@example.com"] # Cognito emails a 7-day temporary password on apply
   dashboard_oidc_allowed_groups  = ["serenity-admins"]
 }
 ```
 
+#### What Happens on First `terraform apply` (Cognito Mode)
+
+- **Automatic Invitation Email:** Whenever `dashboard_cognito_admin_emails` is non-empty, AWS Cognito immediately sends an invitation email (from `no-reply@verificationemail.com`) to each listed address containing a **temporary password valid for 7 days** (`temporary_password_validity_days = 7`) and adds each user to the `serenity-admins` group.
+- **First Sign-In & Password / MFA Policy:** Open `dashboard_url`, sign in via the Cognito Hosted UI with the temporary password, and set a permanent password (minimum 12 characters with uppercase, lowercase, digits, and symbols). Software TOTP MFA (e.g., Google Authenticator, 1Password, Authy) is enabled as `OPTIONAL` by default (`dashboard_cognito_mfa_configuration = "OPTIONAL"`; set `"ON"` to require MFA for all users).
+- **Empty Default (`dashboard_cognito_admin_emails = []`):** Self-signup is disabled (`allow_admin_create_user_only = true`). If you leave `dashboard_cognito_admin_emails` empty, no user exists until you create one in the Cognito User Pool (`dashboard_cognito_user_pool_id` output) via the AWS Console or CLI:
+  ```bash
+  aws cognito-idp admin-create-user \
+    --user-pool-id "$(terraform output -raw dashboard_cognito_user_pool_id)" \
+    --username ops@example.com \
+    --user-attributes Name=email,Value=ops@example.com Name=email_verified,Value=true
+
+  # Required if dashboard_oidc_allowed_groups includes "serenity-admins"
+  aws cognito-idp admin-add-user-to-group \
+    --user-pool-id "$(terraform output -raw dashboard_cognito_user_pool_id)" \
+    --username ops@example.com \
+    --group-name serenity-admins
+  ```
+- **Fail-Closed Edge IP Filtering (`dashboard_allowed_ips`):** Defaults to `[]` (all requests receive `403 Forbidden` at CloudFront Edge). Pass your VPN/office IPv4 or IPv6 CIDRs, or explicitly pass `["0.0.0.0/0"]` if you rely solely on Cognito/OIDC authentication.
+- **Group RBAC (`dashboard_oidc_allowed_groups`):** When non-empty (e.g., `["serenity-admins"]`), all authenticated users can view the console (`GET /api/state`), while write/HITL endpoints (`POST /api/chat`, `POST /api/actions/approve`, `POST /api/actions/reject`) require membership in an allowed group. When empty (`[]`), any authenticated user can execute actions.
+- **Disabling Authentication (`dashboard_auth_mode = "none"`):** Skips Cognito/OIDC provisioning and JWT validation, relying solely on `dashboard_allowed_ips` (not recommended for shared networks or HITL operator attribution).
+
 ### Bring Your Own OIDC Provider (Okta, Microsoft Entra ID, Google Workspace, Authentik, Keycloak)
+
+Register a **public SPA client** (Authorization Code + PKCE, no client secret) in your OIDC provider and add `https://<cloudfront-domain>/` (from the `dashboard_url` output) as an allowed Redirect URI and Sign-out URI:
 
 ```hcl
 module "serenity_core" {
@@ -80,7 +103,7 @@ No modules.
 | <a name="input_dashboard_additional_callback_urls"></a> [dashboard_additional_callback_urls](#input\_dashboard\_additional\_callback\_urls) | Optional extra OAuth2 callback/logout URLs registered on the Cognito SPA client (e.g., custom domain https://ops.example.com or http://localhost:5173 for local testing) | `list(string)` | `[]` | no |
 | <a name="input_dashboard_allowed_ips"></a> [dashboard_allowed_ips](#input\_dashboard\_allowed\_ips) | Allowed IPv4 or IPv6 addresses/CIDRs for the Web Dashboard via CloudFront Function (fail-closed by default: empty [] blocks all public access; specify your VPN/office CIDRs or explicitly set ['0.0.0.0/0'] to open publicly) | `list(string)` | `[]` | no |
 | <a name="input_dashboard_auth_mode"></a> [dashboard_auth_mode](#input\_dashboard\_auth\_mode) | Authentication mode for the Web Dashboard and Live API: 'cognito' (default, provisions an AWS Cognito User Pool with Hosted UI + PKCE + JWT verification at $0/mo Free Tier), 'oidc' (bring your own OIDC provider such as Okta, Entra ID, Google Workspace, Authentik, or Keycloak), or 'none' (rely solely on CloudFront Edge IP filtering) | `string` | `"cognito"` | no |
-| <a name="input_dashboard_cognito_admin_emails"></a> [dashboard_cognito_admin_emails](#input\_dashboard\_cognito\_admin\_emails) | Optional list of operator email addresses pre-provisioned in the Cognito User Pool and added to the 'serenity-admins' group (used when dashboard_auth_mode = 'cognito') | `list(string)` | `[]` | no |
+| <a name="input_dashboard_cognito_admin_emails"></a> [dashboard_cognito_admin_emails](#input\_dashboard\_cognito\_admin\_emails) | Optional list of operator email addresses pre-provisioned in the Cognito User Pool and added to the 'serenity-admins' group (used when dashboard_auth_mode = 'cognito'). Note: AWS Cognito automatically sends an invitation email with a 7-day temporary password to each address during terraform apply. | `list(string)` | `[]` | no |
 | <a name="input_dashboard_cognito_domain_prefix"></a> [dashboard_cognito_domain_prefix](#input\_dashboard\_cognito\_domain\_prefix) | Optional globally unique prefix for the Cognito Hosted UI domain (used when dashboard_auth_mode = 'cognito'). Defaults to '<project_name>-<environment>-<account_hash>'. | `string` | `""` | no |
 | <a name="input_dashboard_cognito_mfa_configuration"></a> [dashboard_cognito_mfa_configuration](#input\_dashboard\_cognito\_mfa\_configuration) | MFA configuration for the Cognito User Pool ('OPTIONAL', 'ON', or 'OFF'). Software TOTP authenticator apps are enabled whenever set to 'OPTIONAL' or 'ON'. | `string` | `"OPTIONAL"` | no |
 | <a name="input_dashboard_oidc_allowed_groups"></a> [dashboard_oidc_allowed_groups](#input\_dashboard\_oidc\_allowed\_groups) | Optional list of group names (checked against JWT 'cognito:groups' or 'groups' claim) authorized to execute write actions (POST /api/chat, POST /api/actions/approve, POST /api/actions/reject). When empty, any authenticated user can perform actions. | `list(string)` | `[]` | no |

@@ -54,7 +54,7 @@ Operating production workloads on AWS often comes down to difficult trade-offs b
 | **External Git & APM Context** | Vendor connectors | Broad plugin ecosystem (Prometheus, K8s...) | AWS-only (limited external Git/APM) | **Native GitLab, GitHub, Datadog, Grafana + Terraform `application_context` map** |
 | **AI Write Model** | Risky broad IAM roles | Read-only by design (or RBAC / Git PRs) | Read-only + Runbook links | **Human-in-the-Loop (`Approve`/`Reject`) + `sts:AssumeRole` Tag Boundary (`ManagedBy=serenity-ops`)** |
 | **Web Console & Modularity** | Monolithic SaaS UI | CLI / Slack / Robusta SaaS UI | AWS Console | **Self-Hosted CloudFront Web Console + Composable Modules** (`core`, `bot`, `ses`) |
-| **Network Surface** | Public inbound webhooks | In-cluster / outbound | AWS internal | **Zero Inbound Ports** (Slack Socket Mode + CloudFront OAC + Edge IP Filter) |
+| **Network Surface** | Public inbound webhooks | In-cluster / outbound | AWS internal | **Zero Inbound Ports** (Slack Socket Mode + CloudFront OAC + Edge IP Filter + Cognito/OIDC Auth) |
 | **Infrastructure Cost** | Per-GB / per-seat SaaS billing | K8s cluster compute + LLM tokens | Included / usage-based | **Core Hub: $0/hr idle** · **Bot: ~$4/mo on existing ECS** (or ~$35–$40/mo with dedicated NAT/Endpoints) + Bedrock tokens |
 
 ### Core Features
@@ -81,7 +81,11 @@ module "serenity_ops" {
   enable_bot  = true  # Slack Socket Mode + AWS Bedrock RCA orchestrator
   enable_ses  = false # AWS SES v2 reputation & bounce/complaint pipeline
 
-  dashboard_allowed_ips = ["203.0.113.10/32"]
+  dashboard_allowed_ips = ["203.0.113.10/32"] # Fail-closed by default ([] returns 403)
+  dashboard_auth_mode   = "cognito"           # Default ($0/mo Free Tier); or "oidc" / "none"
+  # Pre-provision Cognito admin users (Cognito immediately emails a 7-day temporary password on apply):
+  # dashboard_cognito_admin_emails = ["ops@example.com"]
+  # dashboard_oidc_allowed_groups  = ["serenity-admins"]
   enable_github         = true
 
   # Credentials: created as a Secrets Manager placeholder by default (populate in AWS Console),
@@ -98,7 +102,7 @@ Or deploy any module standalone via submodule syntax (`source = "e-serenity/sere
 | Requirement | Details |
 | :--- | :--- |
 | **Terraform** | `>= 1.10` |
-| **AWS credentials** | IAM permissions to provision VPC, ECS, IAM, DynamoDB, S3, CloudFront, Lambda, and Secrets Manager resources. |
+| **AWS credentials** | IAM permissions to provision VPC, ECS, IAM, DynamoDB, S3, CloudFront, Lambda, Cognito, and Secrets Manager resources. |
 | **Amazon Bedrock access** | Anthropic Claude models enabled in your target AWS region (one-time use-case form in the Bedrock console for first-time accounts). |
 | **Slack workspace** | Slack app configured with **Socket Mode** (`SLACK_BOT_TOKEN` & `SLACK_APP_TOKEN`). See [`docs/slack-app.md`](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md). |
 
@@ -125,13 +129,15 @@ terraform init
 terraform apply
 ```
 
-After `terraform apply`, populate your Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) in the created AWS Secrets Manager secret (`bot_secrets_manager_secret_arn` output) — or pass `bot_create_secrets = false` with `bot_existing_secret_arn` — and follow **[`docs/slack-app.md`](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md)** to invite the bot to your alert channels.
+After `terraform apply`:
+1. **Web Console Sign-In (`dashboard_auth_mode = "cognito"` by default):** Self-signup is disabled for security (`allow_admin_create_user_only = true`), and `dashboard_allowed_ips` is fail-closed (`[]` returns `403 Forbidden`). If you configure `dashboard_cognito_admin_emails`, **AWS Cognito automatically sends an invitation email with a 7-day temporary password** during `terraform apply`. If left empty, create your first operator in the Cognito User Pool (`dashboard_cognito_user_pool_id` output) via the AWS Console or CLI before opening `dashboard_url`. See [`modules/serenity-core/README.md`](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-core/README.md) for Cognito & BYO OIDC setup details.
+2. **Slack Bot Credentials:** Populate your Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) in the created AWS Secrets Manager secret (`bot_secrets_manager_secret_arn` output) — or pass `bot_create_secrets = false` with `bot_existing_secret_arn` — and follow **[`docs/slack-app.md`](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md)** to invite the bot to your alert channels.
 
 ## Documentation & Community
 
 - **[Architecture, Security & Cost Design (`docs/architecture.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/architecture.md):** Global architecture diagram, repository structure, IAM 3-layer security model, network/FinOps modes, and LLM Bedrock/Fallback strategy.
 - **[Modular Ecosystem & Deployment Guide (`docs/deployment-guide.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/deployment-guide.md):** Module catalog (Standalone vs Hub-Coupled) and copy-paste Terraform patterns (Full Suite, Standalone Bot, Standalone SES).
-- **[`modules/serenity-core` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-core/README.md):** Serverless Core Hub (DynamoDB Hub, CloudFront OAC Web Console, Edge IP Filter & Live API Lambda).
+- **[`modules/serenity-core` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-core/README.md):** Serverless Core Hub (DynamoDB Hub, CloudFront OAC Web Console, Edge IP Filter, Cognito/OIDC Authentication & Live API Lambda).
 - **[`modules/serenity-bot` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-bot/README.md):** AI Orchestrator setup, Bedrock IAM permissions, and opt-in connectors.
 - **[`modules/serenity-ses` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-ses/README.md):** AWS SES v2 Dedicated IP Pool, Bounce/Complaint stream, and `serenity-agent-ses`.
 - **[Slack App Manifest & Setup (`docs/slack-app.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md):** Ready-to-paste Slack Socket Mode YAML manifest and required OAuth scopes.
@@ -193,7 +199,7 @@ After `terraform apply`, populate your Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_A
 | <a name="input_dashboard_additional_callback_urls"></a> [dashboard_additional_callback_urls](#input\_dashboard_additional_callback_urls) | Optional extra OAuth2 callback/logout URLs registered on the Cognito SPA client (e.g., custom domain https://ops.example.com or http://localhost:5173 for local testing) | `list(string)` | `[]` | no |
 | <a name="input_dashboard_allowed_ips"></a> [dashboard_allowed_ips](#input\_dashboard_allowed_ips) | Allowed IPv4 or IPv6 addresses/CIDRs for the Web Dashboard via CloudFront Function (fail-closed by default: empty [] blocks all public access; specify your VPN/office CIDRs or explicitly set ['0.0.0.0/0'] to open publicly) | `list(string)` | `[]` | no |
 | <a name="input_dashboard_auth_mode"></a> [dashboard_auth_mode](#input\_dashboard_auth_mode) | Authentication mode for the Web Dashboard and Live API: 'cognito' (default, provisions an AWS Cognito User Pool with Hosted UI + PKCE + JWT verification at $0/mo Free Tier), 'oidc' (bring your own OIDC provider such as Okta, Entra ID, Google Workspace, Authentik, or Keycloak), or 'none' (rely solely on CloudFront Edge IP filtering) | `string` | `"cognito"` | no |
-| <a name="input_dashboard_cognito_admin_emails"></a> [dashboard_cognito_admin_emails](#input\_dashboard_cognito_admin_emails) | Optional list of operator email addresses pre-provisioned in the Cognito User Pool and added to the 'serenity-admins' group (used when dashboard_auth_mode = 'cognito') | `list(string)` | `[]` | no |
+| <a name="input_dashboard_cognito_admin_emails"></a> [dashboard_cognito_admin_emails](#input\_dashboard_cognito_admin_emails) | Optional list of operator email addresses pre-provisioned in the Cognito User Pool and added to the 'serenity-admins' group (used when dashboard_auth_mode = 'cognito'). Note: AWS Cognito automatically sends an invitation email with a 7-day temporary password to each address during terraform apply. | `list(string)` | `[]` | no |
 | <a name="input_dashboard_cognito_domain_prefix"></a> [dashboard_cognito_domain_prefix](#input\_dashboard_cognito_domain_prefix) | Optional globally unique prefix for the Cognito Hosted UI domain (used when dashboard_auth_mode = 'cognito'). Defaults to '<project_name>-<environment>-<account_hash>'. | `string` | `""` | no |
 | <a name="input_dashboard_cognito_mfa_configuration"></a> [dashboard_cognito_mfa_configuration](#input\_dashboard_cognito_mfa_configuration) | MFA configuration for the Cognito User Pool ('OPTIONAL', 'ON', or 'OFF'). Software TOTP authenticator apps are enabled whenever set to 'OPTIONAL' or 'ON'. | `string` | `"OPTIONAL"` | no |
 | <a name="input_dashboard_oidc_allowed_groups"></a> [dashboard_oidc_allowed_groups](#input\_dashboard_oidc_allowed_groups) | Optional list of group names (checked against JWT 'cognito:groups' or 'groups' claim) authorized to execute write actions (POST /api/chat, POST /api/actions/approve, POST /api/actions/reject). When empty, any authenticated user can perform actions. | `list(string)` | `[]` | no |

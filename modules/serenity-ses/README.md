@@ -14,8 +14,8 @@ A hard **Bounce rate > 5%** or **Complaint rate > 0.1%** can cause AWS to place 
 
 **`serenity-ses`** deploys a serverless AWS SES v2 reputation protection pipeline that runs either standalone or connected to the **[Serenity-Ops](https://github.com/e-serenity/terraform-aws-serenity-ops)** platform:
 
-- **Managed Dedicated IP Pool (`MANAGED`):** Provisions and warms up your dedicated AWS SES v2 IPs with a pre-wired Configuration Set.
-- **Real-Time Feedback Pipeline (`SNS -> SQS -> ARM64 Lambda`):** Captures `Bounce`, `Complaint`, and `DeliveryDelay` events, archives them in DynamoDB with native TTL, and tracks your sender reputation.
+- **Optional Managed Dedicated IP Pool (`MANAGED`):** Disabled by default (`enable_dedicated_ip_pool = false`) to avoid unexpected monthly AWS dedicated IP fees; set `enable_dedicated_ip_pool = true` to provision and warm up managed dedicated SES v2 IPs wired to the Configuration Set.
+- **Real-Time Feedback Pipeline (`SNS -> SQS (+ DLQ) -> ARM64 Node.js 26 Lambda`):** Captures `Bounce`, `Complaint`, and `DeliveryDelay` events using AWS SDK v3, archives them in DynamoDB with native TTL, and tracks your sender reputation.
 - **AI-Optional:** Works out of the box without AI. When connected to `serenity-ops` and `serenity-bot`, it streams live telemetry to the Web Console and enables the scoped **`serenity-agent-ses`** sub-agent (Suppression List quarantine & SPF/DKIM/DMARC auditing under human approval).
 
 ## Deployment Modes
@@ -48,7 +48,7 @@ module "ses" {
 
 ## Scoped Sub-Agent IAM Boundary (`serenity-agent-ses`)
 
-When `enable_serenity_agent = true`, the module provisions the `serenity-agent-ses` IAM role, which `serenity-bot` can assume only after explicit human approval (`Approve`):
+When `enable_serenity_agent = true`, the module provisions the `serenity-agent-ses` IAM role, which `serenity-bot` (Slack HITL) and the `serenity-core` Live API Lambda (Web Console HITL) can assume only after explicit human approval (`Approve`). Pass `agent_trusted_principal_arns` to scope the trust policy strictly to those roles (automatically wired by the root module):
 - **Read Scope:** SES v2 account reputation metrics, sending quotas, verified identities, and DNS verification (`SPF`, `DKIM`, `DMARC`).
 - **Scoped Write Boundary:** Adding/removing hard-bounced addresses in the *Account Suppression List* (`sesv2:PutSuppressedDestination`) and modifying only resources tagged with `aws:ResourceTag/ManagedBy = serenity-ops`.
 

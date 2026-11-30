@@ -8,9 +8,9 @@ Thank you for contributing to **Serenity-Ops**. This repository is structured as
 terraform-aws-serenity-ops/
 ├── main.tf / variables.tf / outputs.tf   # Composable Root Module (Terraform Registry entrypoint)
 ├── modules/                              # Independently deployable Terraform submodules
-│   ├── serenity-core/                    # Serverless Core Hub (DynamoDB Hub, CloudFront Web Console & Live API)
-│   │   ├── dynamodb.tf / frontend.tf / api.tf
-│   │   ├── lambda/api/index.py           # Python 3.12 ARM64 Serverless Live API (/api/state & /api/chat)
+│   ├── serenity-core/                    # Serverless Core Hub (DynamoDB Hub, CloudFront Web Console, Cognito/OIDC & Live API)
+│   │   ├── dynamodb.tf / frontend.tf / api.tf / auth.tf
+│   │   ├── lambda/api/index.py           # Python 3.12 ARM64 Serverless Live API (JWT auth, /api/state, /api/chat & HITL)
 │   │   └── front/                        # React 18 + TypeScript + Vite + TailwindCSS Web Console (EN / FR)
 │   ├── serenity-bot/                     # AI Orchestrator (VPC/Endpoints/ECS Cluster or BYO-ECS, Bedrock, Slack, Python)
 │   └── serenity-ses/                     # AWS SES v2 Reputation, Dedicated IP Pool, Bounce Lambda & Sub-Agent
@@ -31,32 +31,36 @@ npm install
 npm run dev
 ```
 
-When modifying the frontend, rebuild the production bundle so `modules/serenity-core/front/output/` stays up to date for Terraform deployments:
+When modifying the frontend, rebuild and sync the production bundle so `modules/serenity-core/front/output/` stays up to date for Terraform deployments:
 
 ```bash
-cd modules/serenity-core/front
-./build.sh
+cd modules/serenity-core/front/app
+npm run sync:output
+# Or via Docker / fallback script:
+# cd modules/serenity-core/front && ./build.sh
 ```
 
 ### 2. Python Live API & `serenity-bot` Tests
 ```bash
-# Check Live API Lambda syntax
+# Check Live API Lambda syntax & run unit tests (JWT verification, PII masking, HITL routes)
 python3 -m py_compile modules/serenity-core/lambda/api/index.py
+PYTHONPATH=modules/serenity-core/lambda/api pytest -q modules/serenity-core/lambda/api/test_index.py
 
 # Run Serenity-Bot unit tests
 cd modules/serenity-bot/bot
 uv run pytest -q
 ```
 
-### 3. Terraform Formatting & Validation
-Before submitting a Pull Request, format and validate the root module, submodules under `modules/*`, and `examples/*`:
+### 3. Terraform Formatting, Validation & Tests
+Before submitting a Pull Request, format, validate, lint, and test the root module, submodules under `modules/*`, and `examples/*`:
 
 ```bash
 terraform fmt -recursive
-terraform init -backend=false && terraform validate
+terraform init -backend=false && terraform validate && terraform test
 terraform -chdir=modules/serenity-core init -backend=false && terraform -chdir=modules/serenity-core validate
 terraform -chdir=modules/serenity-bot init -backend=false && terraform -chdir=modules/serenity-bot validate
 terraform -chdir=modules/serenity-ses init -backend=false && terraform -chdir=modules/serenity-ses validate
+tflint --init && tflint --recursive
 
 # Regenerate README Inputs/Outputs tables when variables or outputs change
 terraform-docs -c .terraform-docs.yml .

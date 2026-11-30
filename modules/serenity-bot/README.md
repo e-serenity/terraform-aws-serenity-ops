@@ -7,7 +7,7 @@
 [![Zero Inbound Ports](https://img.shields.io/badge/Network-Slack_Socket_Mode_(0_Inbound_Ports)-10B981?style=flat-square)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-bot/ecs-service.tf)
 [![Standalone or Hub](https://img.shields.io/badge/Mode-Self--Contained_VPC_&_ECS_%7C_BYO_ECS_Cluster-3B82F6?style=flat-square)](#deployment-modes)
 
-[Key Capabilities](#key-capabilities) · [Security Model (2 Modes)](#security--iam-permission-model) · [Deployment Modes](#deployment-modes) · [Container Image: Default `:stable` vs Private AWS ECR](#container-image-default-stable-vs-private-aws-ecr-recommended-for-production) · [Inputs](#inputs) · [Outputs](#outputs)
+[Key Capabilities](#key-capabilities) · [Security Model (2 Modes)](#security--iam-permission-model) · [Deployment Modes](#deployment-modes) · [Container Image: Default `:0.1.3` vs Private AWS ECR](#container-image-default-013-vs-private-aws-ecr-recommended-for-production) · [Inputs](#inputs) · [Outputs](#outputs)
 
 `source = "e-serenity/serenity-ops/aws//modules/serenity-bot"`
 
@@ -18,7 +18,7 @@
 1. **Real-Time Alert Analysis (RCA):** Listens to your Slack alert channels (where invited) or EventBridge, correlates signals across AWS services (`CloudWatch Alarms/Metrics/Logs`, `ECS`, `RDS`, `CloudTrail`, `DynamoDB`, `Lambda`, plus custom MCP servers) as well as your opt-in integrations (`GitHub`, `GitLab`, `Datadog`, `Grafana`) and your Terraform `application_context` map, and posts an actionable Root Cause Analysis in-thread.
 2. **Web & Slack Chatbot:** Answers infrastructure, log, and deployment questions in real time (*"Which alarms are currently firing?"*, *"Which GitLab commit caused the RDS latency spike?"*) via Slack or inside the `serenity-ops` Web Console.
 3. **Human-in-the-Loop Remediation:** Proposes and executes write actions by assuming scoped sub-agent IAM roles (`serenity-agent-ses`, `serenity-agent-cw`) only after explicit human approval (`Approve` / `Reject`).
-4. **Self-Contained by Default or Bring-Your-Own ECS Cluster:** By default (`cluster_arn = ""`), `serenity-bot` provisions its own dedicated VPC, NAT Gateway, S3 & Bedrock VPC Endpoints, and ARM64 ECS Managed Instances cluster (~$35–$40/mo). If you pass an existing `cluster_arn`, `serenity-bot` skips VPC and ECS cluster creation and deploys the service directly onto your existing infrastructure (~$4/mo compute).
+4. **Self-Contained by Default or Bring-Your-Own ECS Cluster:** By default (`cluster_arn = ""`), `serenity-bot` provisions its own dedicated VPC, single NAT Gateway, S3 Gateway VPC Endpoint (plus an optional Bedrock Interface Endpoint, disabled by default via `enable_bedrock_endpoint = false`), and ARM64 ECS Managed Instances cluster (~$35–$40/mo). If you pass an existing `cluster_arn`, `serenity-bot` skips VPC and ECS cluster creation and deploys the service directly onto your existing infrastructure (~$4/mo compute).
 
 ## Security & IAM Permission Model
 

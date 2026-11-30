@@ -86,7 +86,7 @@ variable "dashboard_cognito_domain_prefix" {
 }
 
 variable "dashboard_cognito_admin_emails" {
-  description = "Optional list of operator email addresses pre-provisioned in the Cognito User Pool and added to the 'serenity-admins' group (used when dashboard_auth_mode = 'cognito')"
+  description = "Optional list of operator email addresses pre-provisioned in the Cognito User Pool and added to the 'serenity-admins' group (used when dashboard_auth_mode = 'cognito'). Note: AWS Cognito automatically sends an invitation email with a 7-day temporary password to each address during terraform apply."
   type        = list(string)
   default     = []
 }

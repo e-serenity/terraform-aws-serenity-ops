@@ -20,13 +20,13 @@ The root module (`e-serenity/serenity-ops/aws`) composes the suite with `enable_
 
 | Terraform Module & Source Path | Role & Capabilities | Standalone Mode | Hub-Coupled Mode (`serenity-ops-hub`) |
 | :--- | :--- | :---: | :---: |
-| **[`modules/serenity-core`](../modules/serenity-core)**<br>`e-serenity/serenity-ops/aws//modules/serenity-core` | **Serverless Core Hub & Live Web Console ($0/hr idle)**: `serenity-ops-hub` DynamoDB table (native TTL), Private S3 + CloudFront OAC + Edge IPv4/IPv6 Filter + ARM64 Live API Lambda. | ✅ | ✅ *(Central Hub)* |
-| **[`modules/serenity-bot`](../modules/serenity-bot)**<br>`e-serenity/serenity-ops/aws//modules/serenity-bot` | **AI Orchestrator (Bedrock & Slack)**: Real-time Alert RCA, Chatbot, opt-in integrations (`enable_gitlab`, `enable_datadog`...) and Human-in-the-Loop approval queue. Creates its own VPC, Endpoints & ECS Managed Instances cluster by default, or deploys onto an existing `cluster_arn` without creating a VPC. | ✅ *(Slack-only, no DynamoDB needed)* | ✅ *(Syncs Web Console + unlocks AI across modules)* |
-| **[`modules/serenity-ses`](../modules/serenity-ses)**<br>`e-serenity/serenity-ops/aws//modules/serenity-ses` | **AWS SES v2 Governance**: Managed Dedicated IP Pool, Configuration Set, ARM64 Bounce/Complaint processor Lambda, and scoped `serenity-agent-ses` IAM role. | ✅ *(Pure SES protection)* | ✅ *(Hub telemetry + AI-assisted remediation)* |
+| **[`modules/serenity-core`](../modules/serenity-core)**<br>`e-serenity/serenity-ops/aws//modules/serenity-core` | **Serverless Core Hub & Live Web Console ($0/hr idle)**: `serenity-ops-hub` DynamoDB table (native TTL), Private S3 + CloudFront OAC + Fail-Closed Edge IPv4/IPv6 Filter + AWS Cognito / BYO OIDC Auth (PKCE + JWT) + ARM64 Live API Lambda. | ✅ | ✅ *(Central Hub)* |
+| **[`modules/serenity-bot`](../modules/serenity-bot)**<br>`e-serenity/serenity-ops/aws//modules/serenity-bot` | **AI Orchestrator (Bedrock & Slack)**: Real-time Alert RCA, Chatbot, opt-in integrations (`enable_gitlab`, `enable_datadog`...) and Human-in-the-Loop approval queue. Creates its own VPC, S3 Gateway Endpoint & ECS Managed Instances cluster by default, or deploys onto an existing `cluster_arn` without creating a VPC. | ✅ *(Slack-only, no DynamoDB needed)* | ✅ *(Syncs Web Console + unlocks AI across modules)* |
+| **[`modules/serenity-ses`](../modules/serenity-ses)**<br>`e-serenity/serenity-ops/aws//modules/serenity-ses` | **AWS SES v2 Governance**: Optional Managed Dedicated IP Pool (`false` by default), Configuration Set, ARM64 Bounce/Complaint processor Lambda (Node.js 26 + SQS/DLQ), and scoped `serenity-agent-ses` IAM role. | ✅ *(Pure SES protection)* | ✅ *(Hub telemetry + AI-assisted remediation)* |
 | **`modules/serenity-cloudwatch`** *(Coming Soon)* | **CloudWatch Governance**: Scoped `serenity-agent-cw` IAM role and EventBridge alarm ingestion rules. | ✅ | ✅ |
 | **`modules/serenity-finops`** *(Coming Soon)* | **Account-Wide FinOps Optimization**: Orphaned resource detection and automated rightsizing under human approval. | 🔜 | 🔜 |
 
-Once `terraform apply` finishes on `serenity-core`, it outputs your live **`dashboard_url`** (`https://<id>.cloudfront.net`), connected to your `serenity-ops-hub` DynamoDB table.
+Once `terraform apply` finishes on `serenity-core`, it outputs your live **`dashboard_url`** (`https://<id>.cloudfront.net`) and **`dashboard_cognito_user_pool_id`**, connected to your `serenity-ops-hub` DynamoDB table. Because `dashboard_allowed_ips` is fail-closed (`[]` blocks all access with `403`) and `dashboard_auth_mode` defaults to `"cognito"` with self-signup disabled, configure your VPN/office CIDR and operator accounts as shown below.
 
 ---
 
@@ -41,10 +41,13 @@ module "serenity_ops" {
   source  = "e-serenity/serenity-ops/aws"
   version = "~> 0.1"
 
-  project_name          = "serenity-ops"
-  environment           = "prod"
-  region                = "eu-west-3"
-  dashboard_allowed_ips = ["10.0.0.1/32"] # Your VPN / Office IPv4 or IPv6 CIDR ($0/mo via CloudFront Function)
+  project_name                   = "serenity-ops"
+  environment                    = "prod"
+  region                         = "eu-west-3"
+  dashboard_allowed_ips          = ["203.0.113.10/32"] # Your VPN / Office IPv4 or IPv6 CIDR (fail-closed if empty)
+  dashboard_auth_mode            = "cognito"           # Default ($0/mo Free Tier); or "oidc" / "none"
+  dashboard_cognito_admin_emails = ["ops@example.com"] # Cognito immediately sends a 7-day temporary password email on apply
+  dashboard_oidc_allowed_groups  = ["serenity-admins"] # Restricts chat & HITL approvals to this group
 
   enable_core = true
   enable_bot  = true
@@ -56,6 +59,9 @@ module "serenity_ops" {
   gitlab_allowed_namespace = "my-org/"
 }
 ```
+
+> [!NOTE]
+> **Cognito First Sign-In & Invitation Emails:** When `dashboard_auth_mode = "cognito"` (default), self-signup is disabled (`allow_admin_create_user_only = true`). Each address in `dashboard_cognito_admin_emails` receives an automated AWS Cognito email with a **7-day temporary password** during `terraform apply` and is added to the `serenity-admins` group. If you leave `dashboard_cognito_admin_emails = []`, create your first user in the Cognito User Pool (`dashboard_cognito_user_pool_id`) via the AWS Console or CLI. See [`modules/serenity-core/README.md`](../modules/serenity-core/README.md) for BYO OIDC (Okta, Entra ID, Google Workspace, Authentik, Keycloak) setup.
 
 ### Option B: Deploy `serenity-bot` Standalone (AI Reports on Slack Alerts)
 
@@ -88,6 +94,6 @@ module "serenity_ses_standalone" {
 
   name_prefix           = "my-app-prod"
   environment           = "prod"
-  enable_serenity_agent = false # SES v2 Dedicated IP Pool + Bounce/Complaint tracking
+  enable_serenity_agent = false # SES v2 Bounce/Complaint tracking (set enable_dedicated_ip_pool = true for Managed Dedicated IPs)
 }
 ```
