@@ -34,7 +34,11 @@ module "serenity_ops" {
   enable_core           = true
   enable_dynamodb_hub   = true
   enable_dashboard      = true
-  dashboard_allowed_ips = ["203.0.113.10/32"] # Replace with your VPN / Office CIDR
+  dashboard_allowed_ips = ["203.0.113.10/32"] # Replace with your VPN / Office CIDR (fail-closed if empty)
+  dashboard_auth_mode   = "cognito"           # Default ($0/mo Free Tier); or "oidc" / "none"
+  # Uncomment to pre-provision Cognito admin users (AWS Cognito immediately emails a 7-day temporary password on apply):
+  # dashboard_cognito_admin_emails = ["ops@your-company.com"]
+  # dashboard_oidc_allowed_groups  = ["serenity-admins"]
 
   # Serenity-Bot AI Orchestrator
   enable_bot         = true

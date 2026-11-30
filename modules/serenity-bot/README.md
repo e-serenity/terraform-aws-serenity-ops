@@ -7,7 +7,7 @@
 [![Zero Inbound Ports](https://img.shields.io/badge/Network-Slack_Socket_Mode_(0_Inbound_Ports)-10B981?style=flat-square)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-bot/ecs-service.tf)
 [![Standalone or Hub](https://img.shields.io/badge/Mode-Self--Contained_VPC_&_ECS_%7C_BYO_ECS_Cluster-3B82F6?style=flat-square)](#deployment-modes)
 
-[Key Capabilities](#key-capabilities) · [Security Model (2 Modes)](#security--iam-permission-model) · [Deployment Modes](#deployment-modes) · [Container Image: Default `:stable` vs Private AWS ECR](#container-image-default-stable-vs-private-aws-ecr-recommended-for-production) · [Inputs](#inputs) · [Outputs](#outputs)
+[Key Capabilities](#key-capabilities) · [Security Model (2 Modes)](#security--iam-permission-model) · [Deployment Modes](#deployment-modes) · [Container Image: Default `:0.1.3` vs Private AWS ECR](#container-image-default-013-vs-private-aws-ecr-recommended-for-production) · [Inputs](#inputs) · [Outputs](#outputs)
 
 `source = "e-serenity/serenity-ops/aws//modules/serenity-bot"`
 
@@ -18,7 +18,7 @@
 1. **Real-Time Alert Analysis (RCA):** Listens to your Slack alert channels (where invited) or EventBridge, correlates signals across AWS services (`CloudWatch Alarms/Metrics/Logs`, `ECS`, `RDS`, `CloudTrail`, `DynamoDB`, `Lambda`, plus custom MCP servers) as well as your opt-in integrations (`GitHub`, `GitLab`, `Datadog`, `Grafana`) and your Terraform `application_context` map, and posts an actionable Root Cause Analysis in-thread.
 2. **Web & Slack Chatbot:** Answers infrastructure, log, and deployment questions in real time (*"Which alarms are currently firing?"*, *"Which GitLab commit caused the RDS latency spike?"*) via Slack or inside the `serenity-ops` Web Console.
 3. **Human-in-the-Loop Remediation:** Proposes and executes write actions by assuming scoped sub-agent IAM roles (`serenity-agent-ses`, `serenity-agent-cw`) only after explicit human approval (`Approve` / `Reject`).
-4. **Self-Contained by Default or Bring-Your-Own ECS Cluster:** By default (`cluster_arn = ""`), `serenity-bot` provisions its own dedicated VPC, NAT Gateway, S3 & Bedrock VPC Endpoints, and ARM64 ECS Managed Instances cluster (~$35–$40/mo). If you pass an existing `cluster_arn`, `serenity-bot` skips VPC and ECS cluster creation and deploys the service directly onto your existing infrastructure (~$4/mo compute).
+4. **Self-Contained by Default or Bring-Your-Own ECS Cluster:** By default (`cluster_arn = ""`), `serenity-bot` provisions its own dedicated VPC, single NAT Gateway, S3 Gateway VPC Endpoint (plus an optional Bedrock Interface Endpoint, disabled by default via `enable_bedrock_endpoint = false`), and ARM64 ECS Managed Instances cluster (~$35–$40/mo). If you pass an existing `cluster_arn`, `serenity-bot` skips VPC and ECS cluster creation and deploys the service directly onto your existing infrastructure (~$4/mo compute).
 
 ## Security & IAM Permission Model
 
@@ -31,7 +31,7 @@
 
 ### Option 1: Default Mode (Creates VPC, Endpoints & ECS Cluster Automatically)
 
-By default, no networking or ECS variables are required. `serenity-bot` provisions its own VPC, NAT Gateway, S3 Gateway VPC Endpoint, and ARM64 ECS Managed Instances cluster, and pulls the pinned `ghcr.io/e-serenity/serenity-bot:0.1.2` image so the service starts on the first `terraform apply`:
+By default, no networking or ECS variables are required. `serenity-bot` provisions its own VPC, NAT Gateway, S3 Gateway VPC Endpoint, and ARM64 ECS Managed Instances cluster, and pulls the pinned `ghcr.io/e-serenity/serenity-bot:0.1.3` image so the service starts on the first `terraform apply`:
 
 ```hcl
 module "serenity_bot" {
@@ -111,12 +111,12 @@ llm_fallback_model    = "global.openai.gpt-6.1-sol"
 ```
 ⚠️ *Note: Enabling a non-Bedrock fallback provider (`openai`, `gemini`, `anthropic`) sends fallback prompts outside your AWS account.*
 
-## Container Image: Default `:0.1.2` vs Private AWS ECR (Recommended for Production)
+## Container Image: Default `:0.1.3` vs Private AWS ECR (Recommended for Production)
 
 ### 1. Default Behavior (`create_ecr_repository = false`): Pinned SemVer Image
 To let you test `serenity-bot` in a single `terraform apply` without building an ARM64 Docker image first, `image` defaults to the pinned SemVer release image:
 ```hcl
-image = "ghcr.io/e-serenity/serenity-bot:0.1.2"
+image = "ghcr.io/e-serenity/serenity-bot:0.1.3"
 ```
 > **Note:**
 > While convenient for evaluation and quickstarts, pulling from an external registry (`ghcr.io`) introduces an external dependency during ECS task launches or restarts.
@@ -228,7 +228,7 @@ For production environments, we recommend hosting the container image inside you
 | <a name="input_existing_vpc_id"></a> [existing_vpc_id](#input\_existing_vpc_id) | Existing VPC ID (required when cluster_arn is empty and create_vpc = false) | `string` | `""` | no |
 | <a name="input_gitlab_allowed_namespace"></a> [gitlab_allowed_namespace](#input\_gitlab_allowed_namespace) | Optional allowed GitLab group/namespace prefix (e.g., 'my-org/') | `string` | `""` | no |
 | <a name="input_history_retention_days"></a> [history_retention_days](#input\_history_retention_days) | Retention period in days for incident history, chat messages, and audit records via native DynamoDB TTL | `number` | `90` | no |
-| <a name="input_image"></a> [image](#input\_image) | Container image URI used when create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.2) for reproducible zero-build deployments. | `string` | `"ghcr.io/e-serenity/serenity-bot:0.1.2"` | no |
+| <a name="input_image"></a> [image](#input\_image) | Container image URI used when create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.3) for reproducible zero-build deployments. | `string` | `"ghcr.io/e-serenity/serenity-bot:0.1.3"` | no |
 | <a name="input_initial_secrets"></a> [initial_secrets](#input\_initial_secrets) | Optional initial secrets map to seed into AWS Secrets Manager when create_secrets = true (merged over defaults). Prefer populating secrets directly in AWS Secrets Manager or passing 'existing_secret_arn' in production to avoid storing tokens in Terraform state. | `map(string)` | `{}` | no |
 | <a name="input_llm_fallback_model"></a> [llm_fallback_model](#input\_llm_fallback_model) | Optional fallback LLM model ID (e.g., 'global.openai.gpt-6.1-sol', 'eu.anthropic.claude-sonnet-5-5', or 'gemini-3.5-flash'). Defaults to '' when llm_fallback_provider = 'none'. | `string` | `""` | no |
 | <a name="input_llm_fallback_provider"></a> [llm_fallback_provider](#input\_llm_fallback_provider) | Optional fallback LLM provider invoked automatically when the primary provider is throttled or unavailable ('none', 'bedrock', 'openai', 'gemini', or 'anthropic'). Defaults to 'none' to prevent routing prompts outside your primary provider unless explicitly configured. | `string` | `"none"` | no |

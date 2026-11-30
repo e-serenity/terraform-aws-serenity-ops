@@ -10,7 +10,7 @@ Serenity-Ops runs in **Slack Socket Mode** using an outbound WebSocket connectio
 
 The bot operates in two distinct ways within your workspace:
 1. **Automated Root Cause Analysis (RCA) on Inbound Alerts:** The bot listens for incident notifications posted by monitoring tools (`CloudWatch`, `Datadog`, `Grafana`, `PagerDuty`...) in designated alert channels. When an alert is detected, it automatically initiates an investigation and posts the findings directly **in-thread** with root-cause insights and remediation options.
-2. **Interactive Queries & Human-in-the-Loop Remediations:** In any channel where the bot is invited, users can mention `@SerenityOps <query>`. When remediation actions require infrastructure changes (e.g., service restart, rollback, DNS change), the bot posts interactive **Approve / Reject** buttons guarded by approval controls.
+2. **Interactive Queries & Human-in-the-Loop Remediations:** In any channel where the bot is invited, users can mention `@SerenityOps <query>`. When remediation actions require infrastructure changes (e.g., quarantining a hard-bounced address in the SES Account Suppression List or creating a tagged CloudWatch alarm), the bot posts interactive **Approve / Reject** buttons guarded by Human-in-the-Loop approval controls and tag-scoped `sts:AssumeRole` sub-agents.
 
 > [!IMPORTANT]
 > **Fundamental Slack API Rule:**
@@ -26,6 +26,9 @@ In your Terraform configuration ([`examples/full/main.tf`](../examples/full/main
 | :--- | :--- | :--- |
 | `enable_platform_alarms` | Enables CloudWatch alarms monitoring the Serenity-Ops bot container itself | `true` or `false` |
 | `platform_alert_slack_channel` | Channel where the Serenity-Ops SNS Lambda posts its own platform alarms | `"#cloudsecops"` or `"C01234ABCD"` |
+| `slack_allowed_channel_ids` | Optional allowlist of Slack channel IDs where the bot can respond to mentions and alerts (empty = all channels where invited) | `["C0123456789"]` |
+| `slack_allowed_user_ids` | Optional allowlist of Slack user IDs permitted to interact with the bot (DMs, mentions, and HITL Approve/Reject buttons) | `["U0123456789"]` |
+| `slack_allow_direct_messages` | Controls whether the bot responds to 1-on-1 Direct Messages (default: `true`) | `true` or `false` |
 
 ### Where Do Alerts Come From?
 

@@ -22,11 +22,14 @@ flowchart TB
         direction TB
 
         subgraph Edge["🌐 Web Console & Edge Access ($0/mo Fixed Cost)"]
-            CF["CloudFront OAC + Edge IPv4/IPv6 Filter\n(React Dashboard EN/FR)"]
-            S3["Private S3 Bucket\n(Static Assets)"]
-            API_LAMBDA["ARM64 Live API Lambda\n(/api/state & /api/chat)"]
+            CF["CloudFront OAC + Edge IPv4/IPv6 Filter\n(React Dashboard EN/FR · PKCE Login)"]
+            S3["Private S3 Bucket\n(Static Assets + /_internal/auth-config.json)"]
+            COGNITO["AWS Cognito User Pool / BYO OIDC\n(OAuth 2.0 PKCE + TOTP MFA · $0 Free Tier)"]
+            API_LAMBDA["ARM64 Live API Lambda\n(/api/auth/config · /api/state · /api/chat\n/api/actions/approve|reject · RS256 JWT)"]
             CF --> S3
-            CF -- "/api/* + Secret Header" --> API_LAMBDA
+            CF -- "/api/* + Secret Header + Bearer JWT" --> API_LAMBDA
+            CF -. "OAuth 2.0 PKCE Sign-In" .-> COGNITO
+            API_LAMBDA -. "JWKS Verification" .-> COGNITO
         end
 
         subgraph Core["🏛️ serenity-ops Core Hub"]
@@ -36,7 +39,7 @@ flowchart TB
 
         subgraph AI["🤖 serenity-bot Orchestrator (ECS ARM64 - Private Subnet)"]
             BOT["Serenity Bot\n• Mode 1: Autonomous Global Read (RCA & Chat)\n• Mode 2: Write on Human Approval"]
-            BEDROCK["AWS Bedrock\n(Claude Sonnet / Converse API)\nvia Private VPC Endpoint"]
+            BEDROCK["AWS Bedrock\n(Claude Sonnet / Converse API)\nvia NAT or Optional Private VPC Endpoint"]
             BOT <--> BEDROCK
         end
 
@@ -46,8 +49,10 @@ flowchart TB
         end
 
         BOT <--> DDB
-        BOT -. "AssumeRole (After Human Approval)" .-> CW_AGENT
-        BOT -. "AssumeRole (After Human Approval)" .-> SES_AGENT
+        BOT -. "AssumeRole (Slack HITL Approval)" .-> CW_AGENT
+        BOT -. "AssumeRole (Slack HITL Approval)" .-> SES_AGENT
+        API_LAMBDA -. "AssumeRole (Web HITL · RoleSessionName)" .-> CW_AGENT
+        API_LAMBDA -. "AssumeRole (Web HITL · RoleSessionName)" .-> SES_AGENT
     end
 
     SLACK["💬 Slack Workspace\n(Socket Mode: Outbound WebSocket Only)"] <--> BOT
@@ -60,22 +65,22 @@ flowchart TB
 
 ```text
 terraform-aws-serenity-ops/
-├── .github/workflows/ci.yml                # Automated CI: Terraform fmt/validate, Pytest & Frontend build
+├── .github/workflows/ci.yml                # Automated CI: Terraform fmt/validate/test, TFLint, Trivy, Pytest & Frontend build
 ├── main.tf / variables.tf / outputs.tf     # Composable Root Module (enable_core / enable_bot / enable_ses)
 ├── versions.tf                             # Terraform >= 1.10 & required providers (aws, archive, random)
 ├── modules/
 │   ├── serenity-core/                      # Serverless Core Hub & Live Web Console ($0/hr idle)
 │   │   ├── dynamodb.tf                     # Central DynamoDB Hub table (Single-Table Design + native TTL)
-│   │   ├── frontend.tf / api.tf            # Private S3 + CloudFront OAC + Edge IP Filter + API Lambda
-│   │   ├── lambda/api/index.py             # Python 3.12 Live API handler (/api/state & /api/chat)
+│   │   ├── frontend.tf / api.tf / auth.tf  # Private S3 + CloudFront OAC + Edge IP Filter + Cognito/OIDC + API Lambda
+│   │   ├── lambda/api/index.py             # Python 3.12 Live API handler (JWT auth, /api/state, /api/chat & Web HITL)
 │   │   └── front/                          # Bilingual (EN / FR) React 18 + TypeScript + Tailwind Web Console
 │   ├── serenity-bot/                       # Independently deployable AI Orchestrator module
 │   │   ├── vpc.tf / routing.tf / ecs-cluster.tf # Dedicated VPC, Endpoints & ARM64 ECS Cluster (or BYO-ECS)
 │   │   ├── ecs-service.tf / secrets.tf     # ECS ARM64 service, Scoped Observability IAM + Bedrock + sts:AssumeRole
 │   │   └── bot/app/                        # Python 3.12 + LangGraph + AWS Bedrock + Slack Socket Mode agent
 │   └── serenity-ses/                       # Independently deployable AWS SES v2 Reputation module
-│       ├── main.tf / hub.tf / agent-role.tf# Dedicated IP Pool, SNS/SQS, Hub Auto-Discovery & Scoped IAM
-│       └── lambda/store-reports/index.js   # Node.js 20 ARM64 Bounce/Complaint processor
+│       ├── main.tf / hub.tf / agent-role.tf# Optional Dedicated IP Pool, SNS/SQS+DLQ, Hub Auto-Discovery & Scoped IAM
+│       └── lambda/store-reports/index.js   # Node.js 26 ARM64 (AWS SDK v3) Bounce/Complaint processor
 ├── examples/
 │   ├── bot/                                # Standalone Serenity-Bot deployment example (Slack-only or Hub-connected)
 │   └── full/                               # Full-suite deployment example (Core Hub + Web Console + Bot + SES)
@@ -102,27 +107,29 @@ terraform-aws-serenity-ops/
    }
    ```
 
-### Web Console Edge Security (`dashboard_allowed_ips`)
+### Web Console Edge Security & Authentication (`dashboard_allowed_ips` & `dashboard_auth_mode`)
 - **Fail-Closed Zero-Cost IPv4 & IPv6 Edge Filtering:** A CloudFront Function (`viewer-request`) is always attached to the Web Console distribution and enforces your IP policy at the edge before requests reach S3 or the Live API Lambda, without requiring AWS WAF. By default (`dashboard_allowed_ips = []`), all requests are denied (`403 Forbidden`) until you specify allowed CIDRs (e.g., `["203.0.113.10/32", "2a01:e0a:123:456::/64"]`, or explicitly `["0.0.0.0/0"]`).
 - **Dual-Stack Handling:** If you only specify IPv4 CIDRs in `dashboard_allowed_ips`, `serenity-ops` automatically disables IPv6 (`AAAA`) records on the CloudFront distribution (`is_ipv6_enabled = false`) so dual-stack browsers do not connect over IPv6 and get blocked.
+- **Cognito / OIDC Operator Authentication (PKCE + Server-Side JWT Verification):** Enabled by default (`dashboard_auth_mode = "cognito"` at `$0/mo` Free Tier up to 10,000 MAU, or `"oidc"` for BYO Okta, Microsoft Entra ID, Google Workspace, Authentik, or Keycloak). Self-signup is disabled (`allow_admin_create_user_only = true`); setting `dashboard_cognito_admin_emails` pre-provisions users in the `serenity-admins` group and triggers AWS Cognito to immediately email each address a 7-day temporary password on `terraform apply`. The React console performs an OAuth 2.0 Authorization Code + PKCE flow, sends `Authorization: Bearer <jwt>` on all `/api/*` requests, and the Live API Lambda cryptographically verifies RS256/RS384/RS512 signatures against the provider's JWKS and enforces optional group RBAC (`dashboard_oidc_allowed_groups`). Operator identities are logged in DynamoDB Hub and passed to `sts:AssumeRole` (`RoleSessionName`) for end-to-end AWS CloudTrail attribution.
+- **API PII Masking (`GET /api/state`):** Account IDs are masked (`********9012`), bounced SES email addresses are pseudonymized (`j***t@domain.com`), and secrets/tokens/ARNs are redacted before responses reach the browser.
 
 ---
 
 ## Network & Cost Architecture
 
-Because **`serenity-core` is serverless** (`DynamoDB PAY_PER_REQUEST` + `Private S3` + `CloudFront OAC` + `ARM64 Lambda`), deploying the Core Hub and Web Console requires no VPC, NAT Gateway, or ECS cluster ($0.00/hour idle cost).
+Because **`serenity-core` is serverless** (`DynamoDB PAY_PER_REQUEST` + `Private S3` + `CloudFront OAC` + `AWS Cognito Free Tier` + `ARM64 Lambda`), deploying the Core Hub and Web Console requires no VPC, NAT Gateway, or ECS cluster ($0.00/hour idle cost).
 
 Networking and compute resources are provisioned only when you deploy `serenity-bot`:
 
 1. **Default Self-Contained Mode (`cluster_arn = ""`, `create_vpc = true`):**
-   `serenity-bot` provisions its own dedicated VPC, public/private subnets, NAT Gateway (`single_nat_gateway = true` for a single shared NAT Gateway, or `false` for multi-AZ), S3 Gateway & Bedrock Runtime VPC Endpoints, and an ARM64 ECS Managed Instances cluster.
+   `serenity-bot` provisions its own dedicated VPC, public/private subnets, NAT Gateway (`single_nat_gateway = true` for a single shared NAT Gateway, or `false` for multi-AZ), an S3 Gateway VPC Endpoint (plus an optional Bedrock Runtime Interface VPC Endpoint, disabled by default via `enable_bedrock_endpoint = false` to avoid 3-AZ hourly charges when NAT is active), and an ARM64 ECS Managed Instances cluster.
 2. **Bring-Your-Own ECS Cluster (`cluster_arn = "arn:aws:ecs:..."`):**
    When you provide an existing `cluster_arn` (with `capacity_provider_name` and `subnet_ids`), `serenity-bot` skips VPC, NAT Gateway, VPC Endpoint, and ECS cluster creation, and runs the bot service directly inside your cluster.
 3. **Bring-Your-Own VPC (`cluster_arn = ""`, `create_vpc = false`):**
    Provisions the `serenity-bot` ECS Managed Instances cluster and VPC Endpoints inside your existing `existing_vpc_id` and `subnet_ids`.
-4. **Container Image (Pinned `:0.1.2` Image vs Private AWS ECR):**
-   - **By default (`create_ecr_repository = false`):** `serenity-bot` pulls `ghcr.io/e-serenity/serenity-bot:0.1.2` so `terraform apply` works out of the box with a reproducible SemVer tag without a local Docker build step.
-   - **For production (`create_ecr_repository = true`):** Terraform provisions a private `aws_ecr_repository` in your AWS account and points ECS to it so you do not depend on an external registry. See the **[`modules/serenity-bot` guide](../modules/serenity-bot/README.md#container-image-default-stable-vs-private-aws-ecr-recommended-for-production)** for the `docker buildx build --platform linux/arm64` commands to build and push your image.
+4. **Container Image (Pinned `:0.1.3` Image vs Private AWS ECR):**
+   - **By default (`create_ecr_repository = false`):** `serenity-bot` pulls `ghcr.io/e-serenity/serenity-bot:0.1.3` so `terraform apply` works out of the box with a reproducible SemVer tag without a local Docker build step.
+   - **For production (`create_ecr_repository = true`):** Terraform provisions a private `aws_ecr_repository` in your AWS account and points ECS to it so you do not depend on an external registry. See the **[`modules/serenity-bot` guide](../modules/serenity-bot/README.md#container-image-default-013-vs-private-aws-ecr-recommended-for-production)** for the `docker buildx build --platform linux/arm64` commands to build and push your image.
 
 ---
 

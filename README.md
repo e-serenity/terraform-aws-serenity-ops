@@ -54,7 +54,7 @@ Operating production workloads on AWS often comes down to difficult trade-offs b
 | **External Git & APM Context** | Vendor connectors | Broad plugin ecosystem (Prometheus, K8s...) | AWS-only (limited external Git/APM) | **Native GitLab, GitHub, Datadog, Grafana + Terraform `application_context` map** |
 | **AI Write Model** | Risky broad IAM roles | Read-only by design (or RBAC / Git PRs) | Read-only + Runbook links | **Human-in-the-Loop (`Approve`/`Reject`) + `sts:AssumeRole` Tag Boundary (`ManagedBy=serenity-ops`)** |
 | **Web Console & Modularity** | Monolithic SaaS UI | CLI / Slack / Robusta SaaS UI | AWS Console | **Self-Hosted CloudFront Web Console + Composable Modules** (`core`, `bot`, `ses`) |
-| **Network Surface** | Public inbound webhooks | In-cluster / outbound | AWS internal | **Zero Inbound Ports** (Slack Socket Mode + CloudFront OAC + Edge IP Filter) |
+| **Network Surface** | Public inbound webhooks | In-cluster / outbound | AWS internal | **Zero Inbound Ports** (Slack Socket Mode + CloudFront OAC + Edge IP Filter + Cognito/OIDC Auth) |
 | **Infrastructure Cost** | Per-GB / per-seat SaaS billing | K8s cluster compute + LLM tokens | Included / usage-based | **Core Hub: $0/hr idle** · **Bot: ~$4/mo on existing ECS** (or ~$35–$40/mo with dedicated NAT/Endpoints) + Bedrock tokens |
 
 ### Core Features
@@ -63,7 +63,7 @@ Operating production workloads on AWS often comes down to difficult trade-offs b
 - **Web & Slack Chatbot:** Query your infrastructure, logs, and metrics in plain English from Slack or from the built-in Web Console (`Chat Serenity-Ops`).
 - **Human-in-the-Loop Remediation:** The bot task role is scoped to a least-privilege AWS observability policy (`CloudWatch`, `Logs`, `ECS`, `RDS`, `CloudTrail`, `DynamoDB`/`Lambda` metadata — no `s3:GetObject` or `dynamodb:GetItem/Scan` on application tables, with optional opt-in via `bot_enable_aws_readonly_access`). Write actions never run silently: every proposed change generates a `PENDING` approval request (`Approve` / `Reject`) in both Slack and the Web Dashboard, and only assumes a tag-scoped sub-agent IAM role (`sts:AssumeRole` with `ManagedBy=serenity-ops`) upon human approval.
 - **Composable & AI-Optional:** Deploy `serenity-ses` standalone to protect your SES sender reputation, deploy `serenity-bot` standalone connected to your Slack channels, or connect the full suite through the `serenity-ops-hub` table.
-- **Serverless Web Console:** Deployed to a private S3 bucket and ARM64 Live API Lambda (`/api/*`) behind CloudFront OAC, reading your `serenity-ops-hub` DynamoDB table with Edge IPv4/IPv6 filtering (`dashboard_allowed_ips`) and `EN / FR` support.
+- **Serverless Web Console (Cognito / OIDC Authenticated):** Deployed to a private S3 bucket and ARM64 Live API Lambda (`/api/*`) behind CloudFront OAC, reading your `serenity-ops-hub` DynamoDB table with Edge IPv4/IPv6 filtering (`dashboard_allowed_ips`), built-in **AWS Cognito or BYO OIDC (OAuth 2.0 PKCE + RS256 JWT verification)**, optional group-based RBAC (`dashboard_oidc_allowed_groups`), and `EN / FR` support.
 
 ## Usage
 
@@ -81,7 +81,11 @@ module "serenity_ops" {
   enable_bot  = true  # Slack Socket Mode + AWS Bedrock RCA orchestrator
   enable_ses  = false # AWS SES v2 reputation & bounce/complaint pipeline
 
-  dashboard_allowed_ips = ["203.0.113.10/32"]
+  dashboard_allowed_ips = ["203.0.113.10/32"] # Fail-closed by default ([] returns 403)
+  dashboard_auth_mode   = "cognito"           # Default ($0/mo Free Tier); or "oidc" / "none"
+  # Pre-provision Cognito admin users (Cognito immediately emails a 7-day temporary password on apply):
+  # dashboard_cognito_admin_emails = ["ops@example.com"]
+  # dashboard_oidc_allowed_groups  = ["serenity-admins"]
   enable_github         = true
 
   # Credentials: created as a Secrets Manager placeholder by default (populate in AWS Console),
@@ -98,7 +102,7 @@ Or deploy any module standalone via submodule syntax (`source = "e-serenity/sere
 | Requirement | Details |
 | :--- | :--- |
 | **Terraform** | `>= 1.10` |
-| **AWS credentials** | IAM permissions to provision VPC, ECS, IAM, DynamoDB, S3, CloudFront, Lambda, and Secrets Manager resources. |
+| **AWS credentials** | IAM permissions to provision VPC, ECS, IAM, DynamoDB, S3, CloudFront, Lambda, Cognito, and Secrets Manager resources. |
 | **Amazon Bedrock access** | Anthropic Claude models enabled in your target AWS region (one-time use-case form in the Bedrock console for first-time accounts). |
 | **Slack workspace** | Slack app configured with **Socket Mode** (`SLACK_BOT_TOKEN` & `SLACK_APP_TOKEN`). See [`docs/slack-app.md`](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md). |
 
@@ -125,13 +129,15 @@ terraform init
 terraform apply
 ```
 
-After `terraform apply`, populate your Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) in the created AWS Secrets Manager secret (`bot_secrets_manager_secret_arn` output) — or pass `bot_create_secrets = false` with `bot_existing_secret_arn` — and follow **[`docs/slack-app.md`](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md)** to invite the bot to your alert channels.
+After `terraform apply`:
+1. **Web Console Sign-In (`dashboard_auth_mode = "cognito"` by default):** Self-signup is disabled for security (`allow_admin_create_user_only = true`), and `dashboard_allowed_ips` is fail-closed (`[]` returns `403 Forbidden`). If you configure `dashboard_cognito_admin_emails`, **AWS Cognito automatically sends an invitation email with a 7-day temporary password** during `terraform apply`. If left empty, create your first operator in the Cognito User Pool (`dashboard_cognito_user_pool_id` output) via the AWS Console or CLI before opening `dashboard_url`. See [`modules/serenity-core/README.md`](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-core/README.md) for Cognito & BYO OIDC setup details.
+2. **Slack Bot Credentials:** Populate your Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`) in the created AWS Secrets Manager secret (`bot_secrets_manager_secret_arn` output) — or pass `bot_create_secrets = false` with `bot_existing_secret_arn` — and follow **[`docs/slack-app.md`](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md)** to invite the bot to your alert channels.
 
 ## Documentation & Community
 
 - **[Architecture, Security & Cost Design (`docs/architecture.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/architecture.md):** Global architecture diagram, repository structure, IAM 3-layer security model, network/FinOps modes, and LLM Bedrock/Fallback strategy.
 - **[Modular Ecosystem & Deployment Guide (`docs/deployment-guide.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/deployment-guide.md):** Module catalog (Standalone vs Hub-Coupled) and copy-paste Terraform patterns (Full Suite, Standalone Bot, Standalone SES).
-- **[`modules/serenity-core` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-core/README.md):** Serverless Core Hub (DynamoDB Hub, CloudFront OAC Web Console, Edge IP Filter & Live API Lambda).
+- **[`modules/serenity-core` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-core/README.md):** Serverless Core Hub (DynamoDB Hub, CloudFront OAC Web Console, Edge IP Filter, Cognito/OIDC Authentication & Live API Lambda).
 - **[`modules/serenity-bot` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-bot/README.md):** AI Orchestrator setup, Bedrock IAM permissions, and opt-in connectors.
 - **[`modules/serenity-ses` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-ses/README.md):** AWS SES v2 Dedicated IP Pool, Bounce/Complaint stream, and `serenity-agent-ses`.
 - **[Slack App Manifest & Setup (`docs/slack-app.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md):** Ready-to-paste Slack Socket Mode YAML manifest and required OAuth scopes.
@@ -181,7 +187,7 @@ After `terraform apply`, populate your Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_A
 | <a name="input_bot_enable_aws_readonly_access"></a> [bot_enable_aws_readonly_access](#input\_bot_enable_aws_readonly_access) | Opt-in: Attach the broad AWS managed ReadOnlyAccess policy to the Serenity-Bot task role in addition to the default least-privilege observability policy | `bool` | `false` | no |
 | <a name="input_bot_enable_execute_command"></a> [bot_enable_execute_command](#input\_bot_enable_execute_command) | Whether to enable Amazon ECS Exec on the Serenity-Bot task (defaults to false for least-privilege container hardening) | `bool` | `false` | no |
 | <a name="input_bot_existing_secret_arn"></a> [bot_existing_secret_arn](#input\_bot_existing_secret_arn) | ARN of an existing AWS Secrets Manager secret containing Serenity-Bot credentials (required when bot_create_secrets = false and enable_bot = true) | `string` | `""` | no |
-| <a name="input_bot_image"></a> [bot_image](#input\_bot_image) | Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.2). | `string` | `"ghcr.io/e-serenity/serenity-bot:0.1.2"` | no |
+| <a name="input_bot_image"></a> [bot_image](#input\_bot_image) | Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.3). | `string` | `"ghcr.io/e-serenity/serenity-bot:0.1.3"` | no |
 | <a name="input_bot_initial_secrets"></a> [bot_initial_secrets](#input\_bot_initial_secrets) | Optional initial secrets map to seed into AWS Secrets Manager when bot_create_secrets = true (merged over defaults). Prefer populating secrets directly in AWS Secrets Manager or passing 'bot_existing_secret_arn' in production to avoid storing tokens in Terraform state. | `map(string)` | `{}` | no |
 | <a name="input_bot_memory"></a> [bot_memory](#input\_bot_memory) | Memory in MiB allocated to the Serenity-Bot ECS task (e.g., 1024 = 1 GiB) | `number` | `1024` | no |
 | <a name="input_bot_readonly_root_filesystem"></a> [bot_readonly_root_filesystem](#input\_bot_readonly_root_filesystem) | Whether to mount the container root filesystem as read-only (defaults to true with a /tmp tmpfs mount) | `bool` | `true` | no |
@@ -190,7 +196,19 @@ After `terraform apply`, populate your Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_A
 | <a name="input_cluster_arn"></a> [cluster_arn](#input\_cluster_arn) | Optional ARN of an existing ECS cluster for Serenity-Bot. Leave empty ('') to automatically provision a dedicated ECS cluster and VPC. | `string` | `""` | no |
 | <a name="input_create"></a> [create](#input\_create) | Controls whether resources should be created (affects nearly all resources) | `bool` | `true` | no |
 | <a name="input_create_vpc"></a> [create_vpc](#input\_create_vpc) | When true (and cluster_arn is empty), creates a dedicated VPC, subnets, NAT Gateway(s), and VPC endpoints for Serenity-Bot | `bool` | `true` | no |
+| <a name="input_dashboard_additional_callback_urls"></a> [dashboard_additional_callback_urls](#input\_dashboard_additional_callback_urls) | Optional extra OAuth2 callback/logout URLs registered on the Cognito SPA client (e.g., custom domain https://ops.example.com or http://localhost:5173 for local testing) | `list(string)` | `[]` | no |
 | <a name="input_dashboard_allowed_ips"></a> [dashboard_allowed_ips](#input\_dashboard_allowed_ips) | Allowed IPv4 or IPv6 addresses/CIDRs for the Web Dashboard via CloudFront Function (fail-closed by default: empty [] blocks all public access; specify your VPN/office CIDRs or explicitly set ['0.0.0.0/0'] to open publicly) | `list(string)` | `[]` | no |
+| <a name="input_dashboard_auth_mode"></a> [dashboard_auth_mode](#input\_dashboard_auth_mode) | Authentication mode for the Web Dashboard and Live API: 'cognito' (default, provisions an AWS Cognito User Pool with Hosted UI + PKCE + JWT verification at $0/mo Free Tier), 'oidc' (bring your own OIDC provider such as Okta, Entra ID, Google Workspace, Authentik, or Keycloak), or 'none' (rely solely on CloudFront Edge IP filtering) | `string` | `"cognito"` | no |
+| <a name="input_dashboard_cognito_admin_emails"></a> [dashboard_cognito_admin_emails](#input\_dashboard_cognito_admin_emails) | Optional list of operator email addresses pre-provisioned in the Cognito User Pool and added to the 'serenity-admins' group (used when dashboard_auth_mode = 'cognito'). Note: AWS Cognito automatically sends an invitation email with a 7-day temporary password to each address during terraform apply. | `list(string)` | `[]` | no |
+| <a name="input_dashboard_cognito_domain_prefix"></a> [dashboard_cognito_domain_prefix](#input\_dashboard_cognito_domain_prefix) | Optional globally unique prefix for the Cognito Hosted UI domain (used when dashboard_auth_mode = 'cognito'). Defaults to '<project_name>-<environment>-<account_hash>'. | `string` | `""` | no |
+| <a name="input_dashboard_cognito_mfa_configuration"></a> [dashboard_cognito_mfa_configuration](#input\_dashboard_cognito_mfa_configuration) | MFA configuration for the Cognito User Pool ('OPTIONAL', 'ON', or 'OFF'). Software TOTP authenticator apps are enabled whenever set to 'OPTIONAL' or 'ON'. | `string` | `"OPTIONAL"` | no |
+| <a name="input_dashboard_oidc_allowed_groups"></a> [dashboard_oidc_allowed_groups](#input\_dashboard_oidc_allowed_groups) | Optional list of group names (checked against JWT 'cognito:groups' or 'groups' claim) authorized to execute write actions (POST /api/chat, POST /api/actions/approve, POST /api/actions/reject). When empty, any authenticated user can perform actions. | `list(string)` | `[]` | no |
+| <a name="input_dashboard_oidc_authorization_endpoint"></a> [dashboard_oidc_authorization_endpoint](#input\_dashboard_oidc_authorization_endpoint) | Optional override for the OIDC authorization endpoint (auto-discovered from '<issuer>/.well-known/openid-configuration' when empty) | `string` | `""` | no |
+| <a name="input_dashboard_oidc_client_id"></a> [dashboard_oidc_client_id](#input\_dashboard_oidc_client_id) | OIDC public SPA Client ID (Authorization Code + PKCE, no client secret). Required when enable_core = true, enable_dashboard = true, and dashboard_auth_mode = 'oidc'. | `string` | `""` | no |
+| <a name="input_dashboard_oidc_issuer_url"></a> [dashboard_oidc_issuer_url](#input\_dashboard_oidc_issuer_url) | OIDC Issuer URL (e.g., 'https://accounts.google.com' or 'https://login.microsoftonline.com/<tenant>/v2.0'). Required when enable_core = true, enable_dashboard = true, and dashboard_auth_mode = 'oidc'. | `string` | `""` | no |
+| <a name="input_dashboard_oidc_logout_endpoint"></a> [dashboard_oidc_logout_endpoint](#input\_dashboard_oidc_logout_endpoint) | Optional override for the OIDC logout / end_session endpoint (auto-discovered from '<issuer>/.well-known/openid-configuration' when empty) | `string` | `""` | no |
+| <a name="input_dashboard_oidc_scopes"></a> [dashboard_oidc_scopes](#input\_dashboard_oidc_scopes) | Space-separated OAuth2 scopes requested by the Web Dashboard during OIDC/Cognito sign-in | `string` | `"openid email profile"` | no |
+| <a name="input_dashboard_oidc_token_endpoint"></a> [dashboard_oidc_token_endpoint](#input\_dashboard_oidc_token_endpoint) | Optional override for the OIDC token endpoint (auto-discovered from '<issuer>/.well-known/openid-configuration' when empty) | `string` | `""` | no |
 | <a name="input_dashboard_price_class"></a> [dashboard_price_class](#input\_dashboard_price_class) | CloudFront price class for the Web Dashboard (PriceClass_100, PriceClass_200, PriceClass_All) | `string` | `"PriceClass_100"` | no |
 | <a name="input_dashboard_s3_force_destroy"></a> [dashboard_s3_force_destroy](#input\_dashboard_s3_force_destroy) | Whether to allow force-destroying the S3 bucket hosting the Web Dashboard even when non-empty (defaults to false for production safety) | `bool` | `false` | no |
 | <a name="input_dynamodb_enable_pitr"></a> [dynamodb_enable_pitr](#input\_dynamodb_enable_pitr) | Enable Point-in-Time Recovery (PITR) on the DynamoDB Hub table | `bool` | `false` | no |
@@ -265,7 +283,12 @@ After `terraform apply`, populate your Slack tokens (`SLACK_BOT_TOKEN`, `SLACK_A
 | <a name="output_bot_tasks_iam_role_arn"></a> [bot_tasks_iam_role_arn](#output\_bot_tasks_iam_role_arn) | ARN of the Serenity-Bot ECS task IAM role |
 | <a name="output_bot_vpc_id"></a> [bot_vpc_id](#output\_bot_vpc_id) | VPC ID used by Serenity-Bot (null when enable_bot = false or using an external cluster_arn) |
 | <a name="output_dashboard_api_role_arn"></a> [dashboard_api_role_arn](#output\_dashboard_api_role_arn) | IAM Role ARN of the Web Dashboard Live API Lambda (null when enable_core = false or enable_dashboard = false) |
+| <a name="output_dashboard_auth_mode"></a> [dashboard_auth_mode](#output\_dashboard_auth_mode) | Configured authentication mode for the Web Dashboard ('cognito', 'oidc', or 'none') |
 | <a name="output_dashboard_cloudfront_id"></a> [dashboard_cloudfront_id](#output\_dashboard_cloudfront_id) | CloudFront Distribution ID for the Web Dashboard |
+| <a name="output_dashboard_cognito_client_id"></a> [dashboard_cognito_client_id](#output\_dashboard_cognito_client_id) | AWS Cognito SPA App Client ID (PKCE, no client secret; null when dashboard_auth_mode != 'cognito') |
+| <a name="output_dashboard_cognito_hosted_ui_url"></a> [dashboard_cognito_hosted_ui_url](#output\_dashboard_cognito_hosted_ui_url) | HTTPS base URL of the AWS Cognito Hosted UI domain (null when dashboard_auth_mode != 'cognito') |
+| <a name="output_dashboard_cognito_user_pool_arn"></a> [dashboard_cognito_user_pool_arn](#output\_dashboard_cognito_user_pool_arn) | AWS Cognito User Pool ARN protecting the Web Dashboard (null when dashboard_auth_mode != 'cognito') |
+| <a name="output_dashboard_cognito_user_pool_id"></a> [dashboard_cognito_user_pool_id](#output\_dashboard_cognito_user_pool_id) | AWS Cognito User Pool ID protecting the Web Dashboard (null when dashboard_auth_mode != 'cognito') |
 | <a name="output_dashboard_s3_bucket_name"></a> [dashboard_s3_bucket_name](#output\_dashboard_s3_bucket_name) | Private S3 bucket name hosting the Web Dashboard |
 | <a name="output_dashboard_url"></a> [dashboard_url](#output\_dashboard_url) | HTTPS URL of the Serenity-Ops Web Dashboard (CloudFront) |
 | <a name="output_dynamodb_hub_table_arn"></a> [dynamodb_hub_table_arn](#output\_dynamodb_hub_table_arn) | Central DynamoDB Hub table ARN |
