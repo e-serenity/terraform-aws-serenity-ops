@@ -25,7 +25,7 @@
 | Operating Mode | Permission Scope | Human Approval | Primary Use Cases |
 | :--- | :--- | :---: | :--- |
 | **Mode 1: Scoped Observability Read (`READ AUTO`)** | Least-privilege AWS observability policy (`cloudwatch:Describe*/GetMetric*`, `logs:FilterLogEvents/Get*/Describe*`, `ecs:Describe*/List*`, `rds:Describe*`, `cloudtrail:LookupEvents`, `dynamodb:DescribeTable/ListTables`, `lambda:GetFunctionConfiguration/ListFunctions` — no application payload reads; opt-in `enable_aws_readonly_access` / `additional_task_iam_policies`) + opt-in Terraform connectors (`GitLab`, `Datadog`...) | ❌ Not required (autonomous) | Automated Alert RCA (`CloudWatch`, `ECS`, `RDS`, `CloudTrail`, `DynamoDB`, `Lambda`), log/commit correlation, and Chatbot queries. |
-| **Mode 2: Controlled Write (`WRITE ON APPROVAL`)** | `sts:AssumeRole` delegation to tag-scoped sub-agents (`ManagedBy=serenity-ops`) | ✅ **Mandatory** (`Approve` / `Reject` via Slack or Web) | Quarantining SES bounced addresses (`serenity-agent-ses`), creating tagged CloudWatch alarms (`serenity-agent-cw`) *(ECS service rollbacks on roadmap)*. |
+| **Mode 2: Controlled Write (`WRITE ON APPROVAL`)** | `sts:AssumeRole` delegation to tag-scoped sub-agents (`ManagedBy=serenity-ops`) | ✅ **Mandatory** (`Approve` / `Reject` via Slack or Web) | Quarantining SES bounced addresses (`serenity-agent-ses`), creating/deleting tagged CloudWatch alarms (`serenity-agent-cw`) *(ECS service rollbacks on roadmap)*. |
 
 ## Deployment Modes
 

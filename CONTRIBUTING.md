@@ -13,10 +13,11 @@ terraform-aws-serenity-ops/
 │   │   ├── lambda/api/index.py           # Python 3.12 ARM64 Serverless Live API (JWT auth, /api/state, /api/chat & HITL)
 │   │   └── front/                        # React 18 + TypeScript + Vite + TailwindCSS Web Console (EN / FR)
 │   ├── serenity-bot/                     # AI Orchestrator (VPC/Endpoints/ECS Cluster or BYO-ECS, Bedrock, Slack, Python)
+│   ├── serenity-cloudwatch/              # CloudWatch Alarm Governance (EventBridge, SNS, Router Lambda, Declarative Alarms & Sub-Agent)
 │   └── serenity-ses/                     # AWS SES v2 Reputation, Dedicated IP Pool, Bounce Lambda & Sub-Agent
 ├── examples/
 │   ├── bot/                              # Standalone Serenity-Bot submodule example
-│   └── full/                             # Root module deployment example (Core Hub + Web Console + Bot + SES)
+│   └── full/                             # Root module deployment example (Core Hub + Web Console + Bot + CloudWatch + SES)
 └── docs/                                 # Setup guides, Slack manifest, and architecture assets
 ```
 
@@ -40,13 +41,14 @@ npm run sync:output
 # cd modules/serenity-core/front && ./build.sh
 ```
 
-### 2. Python Live API & `serenity-bot` Tests
+### 2. Python Serverless Lambdas & `serenity-bot` Tests
 ```bash
-# Check Live API Lambda syntax & run unit tests (JWT verification, PII masking, HITL routes)
-python3 -m py_compile modules/serenity-core/lambda/api/index.py
+# Check Live API & CloudWatch Alarm Router Lambda syntax & run unit tests
+python3 -m py_compile modules/serenity-core/lambda/api/index.py modules/serenity-cloudwatch/lambda/alarm-router/index.py
 PYTHONPATH=modules/serenity-core/lambda/api pytest -q modules/serenity-core/lambda/api/test_index.py
+PYTHONPATH=modules/serenity-cloudwatch/lambda/alarm-router pytest -q modules/serenity-cloudwatch/lambda/alarm-router/test_index.py
 
-# Run Serenity-Bot unit tests
+# Run Serenity-Bot unit & offline LLM eval tests
 cd modules/serenity-bot/bot
 uv run pytest -q
 ```
@@ -59,6 +61,7 @@ terraform fmt -recursive
 terraform init -backend=false && terraform validate && terraform test
 terraform -chdir=modules/serenity-core init -backend=false && terraform -chdir=modules/serenity-core validate
 terraform -chdir=modules/serenity-bot init -backend=false && terraform -chdir=modules/serenity-bot validate
+terraform -chdir=modules/serenity-cloudwatch init -backend=false && terraform -chdir=modules/serenity-cloudwatch validate
 terraform -chdir=modules/serenity-ses init -backend=false && terraform -chdir=modules/serenity-ses validate
 tflint --init && tflint --recursive
 

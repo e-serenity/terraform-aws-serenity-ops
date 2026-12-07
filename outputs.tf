@@ -164,3 +164,37 @@ output "ses_sqs_dlq_arn" {
   description = "ARN of the Dead-Letter Queue (DLQ) for failed SES sending reports"
   value       = try(module.serenity_ses[0].sqs_dlq_arn, null)
 }
+
+# ------------------------------------------------------------------------------
+# Serenity-CloudWatch
+# ------------------------------------------------------------------------------
+
+output "cw_agent_role_arn" {
+  description = "ARN of the tag-scoped IAM role serenity-agent-cw for AI orchestrator and Web Console delegation (when enable_cloudwatch = true)"
+  value       = try(module.serenity_cloudwatch[0].agent_role_arn, null)
+}
+
+output "cw_sns_topic_arn" {
+  description = "Effective ARN of the SNS topic receiving CloudWatch alarm events (when enable_cloudwatch = true)"
+  value       = try(module.serenity_cloudwatch[0].sns_topic_arn, null)
+}
+
+output "cw_eventbridge_rule_arn" {
+  description = "ARN of the EventBridge rule capturing CloudWatch Alarm State Change events (when enable_cloudwatch = true)"
+  value       = try(module.serenity_cloudwatch[0].eventbridge_rule_arn, null)
+}
+
+output "cw_alarm_router_lambda_arn" {
+  description = "ARN of the serverless ARM64 Lambda synchronizing alarms to DynamoDB Hub and Slack (when enable_cloudwatch = true)"
+  value       = try(module.serenity_cloudwatch[0].alarm_router_lambda_arn, null)
+}
+
+output "cw_alarm_router_dlq_arn" {
+  description = "ARN of the Dead-Letter Queue (DLQ) for failed CloudWatch alarm routing invocations (when enable_cloudwatch = true)"
+  value       = try(module.serenity_cloudwatch[0].alarm_router_dlq_arn, null)
+}
+
+output "cw_custom_metric_alarm_arns" {
+  description = "Map of alarm names to ARNs for declarative CloudWatch metric alarms provisioned via cw_metric_alarms"
+  value       = try(module.serenity_cloudwatch[0].custom_metric_alarm_arns, {})
+}

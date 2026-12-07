@@ -43,11 +43,19 @@ flowchart TB
             BOT <--> BEDROCK
         end
 
+        subgraph CW["⏰ serenity-cloudwatch ($0/hr Idle)"]
+            EB["EventBridge Rule\n(CloudWatch Alarm State Change)"]
+            CW_SNS["SNS Topic + SQS DLQ"]
+            CW_ROUTER["ARM64 Alarm Router Lambda\n(Hub State Sync & Slack Dispatch)"]
+            EB --> CW_SNS --> CW_ROUTER
+        end
+
         subgraph Agents["🔐 Scoped Domain Sub-Agents (IAM Roles)"]
-            CW_AGENT["serenity-agent-cw\n(List & create alarms\nTag: ManagedBy=serenity-ops)"]
+            CW_AGENT["serenity-agent-cw\n(List, create & delete alarms\nTag: ManagedBy=serenity-ops)"]
             SES_AGENT["serenity-agent-ses\n(Suppression List & DNS\nTag: ManagedBy=serenity-ops)"]
         end
 
+        CW_ROUTER --> DDB
         BOT <--> DDB
         BOT -. "AssumeRole (Slack HITL Approval)" .-> CW_AGENT
         BOT -. "AssumeRole (Slack HITL Approval)" .-> SES_AGENT
@@ -55,6 +63,7 @@ flowchart TB
         API_LAMBDA -. "AssumeRole (Web HITL · RoleSessionName)" .-> SES_AGENT
     end
 
+    CW_ROUTER -. "Block Kit Alert" .-> SLACK
     SLACK["💬 Slack Workspace\n(Socket Mode: Outbound WebSocket Only)"] <--> BOT
     EXT["🔌 Opt-in Terraform Integrations\n(GitLab · Datadog · GitHub · Grafana)"] <--> BOT
 ```
@@ -66,7 +75,7 @@ flowchart TB
 ```text
 terraform-aws-serenity-ops/
 ├── .github/workflows/ci.yml                # Automated CI: Terraform fmt/validate/test, TFLint, Trivy, Pytest & Frontend build
-├── main.tf / variables.tf / outputs.tf     # Composable Root Module (enable_core / enable_bot / enable_ses)
+├── main.tf / variables.tf / outputs.tf     # Composable Root Module (enable_core / enable_bot / enable_cloudwatch / enable_ses)
 ├── versions.tf                             # Terraform >= 1.10 & required providers (aws, archive, random)
 ├── modules/
 │   ├── serenity-core/                      # Serverless Core Hub & Live Web Console ($0/hr idle)
@@ -78,12 +87,15 @@ terraform-aws-serenity-ops/
 │   │   ├── vpc.tf / routing.tf / ecs-cluster.tf # Dedicated VPC, Endpoints & ARM64 ECS Cluster (or BYO-ECS)
 │   │   ├── ecs-service.tf / secrets.tf     # ECS ARM64 service, Scoped Observability IAM + Bedrock + sts:AssumeRole
 │   │   └── bot/app/                        # Python 3.12 + LangGraph + AWS Bedrock + Slack Socket Mode agent
+│   ├── serenity-cloudwatch/                # Independently deployable AWS CloudWatch Alarm Governance module
+│   │   ├── main.tf / hub.tf / agent-role.tf# EventBridge Alarm Rule, SNS, Declarative Alarms, Hub Sync & Scoped IAM
+│   │   └── lambda/alarm-router/index.py    # Python 3.12 ARM64 Hub state sync & Slack Block Kit RCA router
 │   └── serenity-ses/                       # Independently deployable AWS SES v2 Reputation module
 │       ├── main.tf / hub.tf / agent-role.tf# Optional Dedicated IP Pool, SNS/SQS+DLQ, Hub Auto-Discovery & Scoped IAM
 │       └── lambda/store-reports/index.js   # Node.js 26 ARM64 (AWS SDK v3) Bounce/Complaint processor
 ├── examples/
 │   ├── bot/                                # Standalone Serenity-Bot deployment example (Slack-only or Hub-connected)
-│   └── full/                               # Full-suite deployment example (Core Hub + Web Console + Bot + SES)
+│   └── full/                               # Full-suite deployment example (Core Hub + Web Console + Bot + CloudWatch + SES)
 └── docs/                                   # Architecture, Deployment Guide, Slack App Manifest & assets
 ```
 
@@ -98,7 +110,7 @@ terraform-aws-serenity-ops/
 2. **Mode 2 (`WRITE ON APPROVAL`):**
    When a remediation or resource creation is proposed, the action enters a `PENDING` state and displays the exact payload in Slack and the Web Console. Execution only happens after an operator clicks **Approve**.
 3. **Tag-Scoped IAM Write Boundaries (`ManagedBy=serenity-ops`):**
-   Domain sub-agents have scoped write permissions. For example, `serenity-agent-cw` can list existing alarms and create new ones, and can only modify or delete resources carrying its tag, enforced by AWS IAM:
+   Domain sub-agents have ABAC-scoped write permissions. For example, `serenity-agent-cw` can list existing alarms, create new alarms only when passing `aws:RequestTag/ManagedBy = "serenity-ops"` (with an explicit `Deny` blocking overwrites on alarms carrying another `ManagedBy` tag such as `ManagedBy=terraform`), and delete only alarms carrying its tag, enforced by AWS IAM:
    ```json
    "Condition": {
      "StringEquals": {
@@ -117,7 +129,7 @@ terraform-aws-serenity-ops/
 
 ## Network & Cost Architecture
 
-Because **`serenity-core` is serverless** (`DynamoDB PAY_PER_REQUEST` + `Private S3` + `CloudFront OAC` + `AWS Cognito Free Tier` + `ARM64 Lambda`), deploying the Core Hub and Web Console requires no VPC, NAT Gateway, or ECS cluster ($0.00/hour idle cost).
+Because **`serenity-core`, `serenity-cloudwatch`, and `serenity-ses` (default shared IP mode) are 100% serverless** (`DynamoDB PAY_PER_REQUEST` + `Private S3` + `CloudFront OAC` + `AWS Cognito Free Tier` + `EventBridge / SNS / SQS` + `ARM64 Lambda`), deploying the Core Hub, Web Console, and domain governance modules requires no VPC, NAT Gateway, or ECS cluster ($0.00/hour idle cost).
 
 Networking and compute resources are provisioned only when you deploy `serenity-bot`:
 

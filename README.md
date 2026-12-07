@@ -53,7 +53,7 @@ Operating production workloads on AWS often comes down to difficult trade-offs b
 | **Data Sovereignty** | Third-party cloud (Cross-Account IAM) | Self-hosted (BYO LLM API / Bedrock) | Your AWS account | **Your AWS Account** (AWS Bedrock + Slack) |
 | **External Git & APM Context** | Vendor connectors | Broad plugin ecosystem (Prometheus, K8s...) | AWS-only (limited external Git/APM) | **Native GitLab, GitHub, Datadog, Grafana + Terraform `application_context` map** |
 | **AI Write Model** | Risky broad IAM roles | Read-only by design (or RBAC / Git PRs) | Read-only + Runbook links | **Human-in-the-Loop (`Approve`/`Reject`) + `sts:AssumeRole` Tag Boundary (`ManagedBy=serenity-ops`)** |
-| **Web Console & Modularity** | Monolithic SaaS UI | CLI / Slack / Robusta SaaS UI | AWS Console | **Self-Hosted CloudFront Web Console + Composable Modules** (`core`, `bot`, `ses`) |
+| **Web Console & Modularity** | Monolithic SaaS UI | CLI / Slack / Robusta SaaS UI | AWS Console | **Self-Hosted CloudFront Web Console + Composable Modules** (`core`, `bot`, `cloudwatch`, `ses`) |
 | **Network Surface** | Public inbound webhooks | In-cluster / outbound | AWS internal | **Zero Inbound Ports** (Slack Socket Mode + CloudFront OAC + Edge IP Filter + Cognito/OIDC Auth) |
 | **Infrastructure Cost** | Per-GB / per-seat SaaS billing | K8s cluster compute + LLM tokens | Included / usage-based | **Core Hub: $0/hr idle** · **Bot: ~$4/mo on existing ECS** (or ~$35–$40/mo with dedicated NAT/Endpoints) + Bedrock tokens |
 
@@ -77,9 +77,10 @@ module "serenity_ops" {
   region       = "eu-west-3"
 
   # Composable module switches
-  enable_core = true  # DynamoDB Hub + CloudFront Web Console ($0/hr idle)
-  enable_bot  = true  # Slack Socket Mode + AWS Bedrock RCA orchestrator
-  enable_ses  = false # AWS SES v2 reputation & bounce/complaint pipeline
+  enable_core       = true  # DynamoDB Hub + CloudFront Web Console ($0/hr idle)
+  enable_bot        = true  # Slack Socket Mode + AWS Bedrock RCA orchestrator
+  enable_cloudwatch = true  # EventBridge alarm ingestion + Slack/Hub router + serenity-agent-cw
+  enable_ses        = false # AWS SES v2 reputation & bounce/complaint pipeline
 
   dashboard_allowed_ips = ["203.0.113.10/32"] # Fail-closed by default ([] returns 403)
   dashboard_auth_mode   = "cognito"           # Default ($0/mo Free Tier); or "oidc" / "none"
@@ -121,7 +122,7 @@ Or deploy any module standalone via submodule syntax (`source = "e-serenity/sere
 Runnable reference configurations are included under [`examples/`](https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/examples):
 
 - **[`examples/bot`](https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/examples/bot)** — Standalone `serenity-bot` deployment (Slack Socket Mode + AWS Bedrock RCA + self-contained VPC/ECS).
-- **[`examples/full`](https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/examples/full)** — Complete suite via the root module (`serenity-core` Hub & CloudFront Web Console + `serenity-bot` + `serenity-ses`).
+- **[`examples/full`](https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/examples/full)** — Complete suite via the root module (`serenity-core` Hub & CloudFront Web Console + `serenity-bot` + `serenity-cloudwatch` + `serenity-ses`).
 
 ```bash
 cd examples/full
@@ -139,6 +140,7 @@ After `terraform apply`:
 - **[Modular Ecosystem & Deployment Guide (`docs/deployment-guide.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/deployment-guide.md):** Module catalog (Standalone vs Hub-Coupled) and copy-paste Terraform patterns (Full Suite, Standalone Bot, Standalone SES).
 - **[`modules/serenity-core` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-core/README.md):** Serverless Core Hub (DynamoDB Hub, CloudFront OAC Web Console, Edge IP Filter, Cognito/OIDC Authentication & Live API Lambda).
 - **[`modules/serenity-bot` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-bot/README.md):** AI Orchestrator setup, Bedrock IAM permissions, and opt-in connectors.
+- **[`modules/serenity-cloudwatch` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-cloudwatch/README.md):** EventBridge CloudWatch alarm ingestion, Slack/Hub routing Lambda, declarative alarms, and `serenity-agent-cw`.
 - **[`modules/serenity-ses` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-ses/README.md):** AWS SES v2 Dedicated IP Pool, Bounce/Complaint stream, and `serenity-agent-ses`.
 - **[Slack App Manifest & Setup (`docs/slack-app.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md):** Ready-to-paste Slack Socket Mode YAML manifest and required OAuth scopes.
 - **[Security Policy & Threat Model (`SECURITY.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/SECURITY.md):** Defense-in-depth architecture and vulnerability disclosure.
@@ -167,6 +169,7 @@ After `terraform apply`:
 | Name | Source | Version |
 |------|--------|---------|
 | <a name="module_serenity_bot"></a> [serenity_bot](#module\_serenity_bot) | ./modules/serenity-bot | n/a |
+| <a name="module_serenity_cloudwatch"></a> [serenity_cloudwatch](#module\_serenity_cloudwatch) | ./modules/serenity-cloudwatch | n/a |
 | <a name="module_serenity_core"></a> [serenity_core](#module\_serenity_core) | ./modules/serenity-core | n/a |
 | <a name="module_serenity_ses"></a> [serenity_ses](#module\_serenity_ses) | ./modules/serenity-ses | n/a |
 
@@ -196,6 +199,17 @@ After `terraform apply`:
 | <a name="input_cluster_arn"></a> [cluster_arn](#input\_cluster_arn) | Optional ARN of an existing ECS cluster for Serenity-Bot. Leave empty ('') to automatically provision a dedicated ECS cluster and VPC. | `string` | `""` | no |
 | <a name="input_create"></a> [create](#input\_create) | Controls whether resources should be created (affects nearly all resources) | `bool` | `true` | no |
 | <a name="input_create_vpc"></a> [create_vpc](#input\_create_vpc) | When true (and cluster_arn is empty), creates a dedicated VPC, subnets, NAT Gateway(s), and VPC endpoints for Serenity-Bot | `bool` | `true` | no |
+| <a name="input_cw_alarm_name_prefixes"></a> [cw_alarm_name_prefixes](#input\_cw_alarm_name_prefixes) | Optional list of CloudWatch alarm name prefixes captured by EventBridge (empty captures all alarms in the region) | `list(string)` | `[]` | no |
+| <a name="input_cw_create_sns_topic"></a> [cw_create_sns_topic](#input\_cw_create_sns_topic) | Whether to create a dedicated SNS topic receiving CloudWatch alarm notifications when enable_cloudwatch = true | `bool` | `true` | no |
+| <a name="input_cw_enable_agent"></a> [cw_enable_agent](#input\_cw_enable_agent) | Whether to provision the tag-scoped IAM role serenity-agent-cw when enable_cloudwatch = true | `bool` | `true` | no |
+| <a name="input_cw_enable_eventbridge_ingestion"></a> [cw_enable_eventbridge_ingestion](#input\_cw_enable_eventbridge_ingestion) | Whether to provision an EventBridge rule capturing CloudWatch Alarm State Change events across the region when enable_cloudwatch = true | `bool` | `true` | no |
+| <a name="input_cw_eventbridge_alarm_states"></a> [cw_eventbridge_alarm_states](#input\_cw_eventbridge_alarm_states) | List of CloudWatch alarm target states captured by EventBridge when enable_cloudwatch = true | `list(string)` | `["ALARM", "OK"]` | no |
+| <a name="input_cw_exclude_alarm_name_prefixes"></a> [cw_exclude_alarm_name_prefixes](#input\_cw_exclude_alarm_name_prefixes) | Optional list of CloudWatch alarm name prefixes excluded from Slack forwarding while still synchronizing state to DynamoDB Hub | `list(string)` | `[]` | no |
+| <a name="input_cw_existing_sns_topic_arn"></a> [cw_existing_sns_topic_arn](#input\_cw_existing_sns_topic_arn) | Optional ARN of an existing SNS topic to use when cw_create_sns_topic = false | `string` | `""` | no |
+| <a name="input_cw_metric_alarms"></a> [cw_metric_alarms](#input\_cw_metric_alarms) | Optional map of declarative CloudWatch metric alarms provisioned by Terraform and tagged ManagedBy=serenity-ops when enable_cloudwatch = true | `map(object({...}))` | `{}` | no |
+| <a name="input_cw_name_prefix"></a> [cw_name_prefix](#input\_cw_name_prefix) | Prefix applied to all created Serenity-CloudWatch EventBridge, SNS, SQS, Lambda, and IAM resources (defaults to <project_name>-<environment>) | `string` | `""` | no |
+| <a name="input_cw_slack_channel"></a> [cw_slack_channel](#input\_cw_slack_channel) | Optional Slack channel ID or name (e.g., '#ops-alerts') where CloudWatch alarm transitions are forwarded for automated Serenity-Bot RCA | `string` | `""` | no |
+| <a name="input_cw_slack_secrets_arn"></a> [cw_slack_secrets_arn](#input\_cw_slack_secrets_arn) | Optional AWS Secrets Manager secret ARN containing SLACK_BOT_TOKEN for CloudWatch alarm notifications (automatically reuses Serenity-Bot's secret ARN when empty and enable_bot = true) | `string` | `""` | no |
 | <a name="input_dashboard_additional_callback_urls"></a> [dashboard_additional_callback_urls](#input\_dashboard_additional_callback_urls) | Optional extra OAuth2 callback/logout URLs registered on the Cognito SPA client (e.g., custom domain https://ops.example.com or http://localhost:5173 for local testing) | `list(string)` | `[]` | no |
 | <a name="input_dashboard_allowed_ips"></a> [dashboard_allowed_ips](#input\_dashboard_allowed_ips) | Allowed IPv4 or IPv6 addresses/CIDRs for the Web Dashboard via CloudFront Function (fail-closed by default: empty [] blocks all public access; specify your VPN/office CIDRs or explicitly set ['0.0.0.0/0'] to open publicly) | `list(string)` | `[]` | no |
 | <a name="input_dashboard_auth_mode"></a> [dashboard_auth_mode](#input\_dashboard_auth_mode) | Authentication mode for the Web Dashboard and Live API: 'cognito' (default, provisions an AWS Cognito User Pool with Hosted UI + PKCE + JWT verification at $0/mo Free Tier), 'oidc' (bring your own OIDC provider such as Okta, Entra ID, Google Workspace, Authentik, or Keycloak), or 'none' (rely solely on CloudFront Edge IP filtering) | `string` | `"cognito"` | no |
@@ -222,6 +236,7 @@ After `terraform apply`:
 | <a name="input_ecs_instance_min_vcpu"></a> [ecs_instance_min_vcpu](#input\_ecs_instance_min_vcpu) | Minimum vCPU count for ECS Managed Instances selection | `number` | `1` | no |
 | <a name="input_enable_bedrock_endpoint"></a> [enable_bedrock_endpoint](#input\_enable_bedrock_endpoint) | Enable AWS Bedrock Runtime Interface VPC Endpoint (~$7.20/mo per AZ, used when cluster_arn is empty). Disabled by default to minimize idle costs when NAT Gateway is enabled. | `bool` | `false` | no |
 | <a name="input_enable_bot"></a> [enable_bot](#input\_enable_bot) | Enable the Serenity-Bot AI orchestrator (Slack Socket Mode + AWS Bedrock + MCP sub-agents) | `bool` | `true` | no |
+| <a name="input_enable_cloudwatch"></a> [enable_cloudwatch](#input\_enable_cloudwatch) | Enable the Serenity-CloudWatch governance module (EventBridge alarm ingestion, SNS/Slack routing, DynamoDB Hub sync, declarative metric alarms, and tag-scoped serenity-agent-cw role) | `bool` | `false` | no |
 | <a name="input_enable_core"></a> [enable_core](#input\_enable_core) | Enable the Serenity-Core serverless Hub (DynamoDB Single-Table Hub + CloudFront Web Console + Live API Lambda) | `bool` | `true` | no |
 | <a name="input_enable_dashboard"></a> [enable_dashboard](#input\_enable_dashboard) | Enable Serenity-Ops Web Dashboard (Private S3 + CloudFront OAC + Live API Lambda) when enable_core = true | `bool` | `true` | no |
 | <a name="input_enable_datadog"></a> [enable_datadog](#input\_enable_datadog) | Enable Datadog integration (Monitors, Logs, APM, Events) | `bool` | `false` | no |
@@ -282,6 +297,12 @@ After `terraform apply`:
 | <a name="output_bot_service_name"></a> [bot_service_name](#output\_bot_service_name) | Name of the deployed Serenity-Bot ECS service |
 | <a name="output_bot_tasks_iam_role_arn"></a> [bot_tasks_iam_role_arn](#output\_bot_tasks_iam_role_arn) | ARN of the Serenity-Bot ECS task IAM role |
 | <a name="output_bot_vpc_id"></a> [bot_vpc_id](#output\_bot_vpc_id) | VPC ID used by Serenity-Bot (null when enable_bot = false or using an external cluster_arn) |
+| <a name="output_cw_agent_role_arn"></a> [cw_agent_role_arn](#output\_cw_agent_role_arn) | ARN of the tag-scoped IAM role serenity-agent-cw for AI orchestrator and Web Console delegation (when enable_cloudwatch = true) |
+| <a name="output_cw_alarm_router_dlq_arn"></a> [cw_alarm_router_dlq_arn](#output\_cw_alarm_router_dlq_arn) | ARN of the Dead-Letter Queue (DLQ) for failed CloudWatch alarm routing invocations (when enable_cloudwatch = true) |
+| <a name="output_cw_alarm_router_lambda_arn"></a> [cw_alarm_router_lambda_arn](#output\_cw_alarm_router_lambda_arn) | ARN of the serverless ARM64 Lambda synchronizing alarms to DynamoDB Hub and Slack (when enable_cloudwatch = true) |
+| <a name="output_cw_custom_metric_alarm_arns"></a> [cw_custom_metric_alarm_arns](#output\_cw_custom_metric_alarm_arns) | Map of alarm names to ARNs for declarative CloudWatch metric alarms provisioned via cw_metric_alarms |
+| <a name="output_cw_eventbridge_rule_arn"></a> [cw_eventbridge_rule_arn](#output\_cw_eventbridge_rule_arn) | ARN of the EventBridge rule capturing CloudWatch Alarm State Change events (when enable_cloudwatch = true) |
+| <a name="output_cw_sns_topic_arn"></a> [cw_sns_topic_arn](#output\_cw_sns_topic_arn) | Effective ARN of the SNS topic receiving CloudWatch alarm events (when enable_cloudwatch = true) |
 | <a name="output_dashboard_api_role_arn"></a> [dashboard_api_role_arn](#output\_dashboard_api_role_arn) | IAM Role ARN of the Web Dashboard Live API Lambda (null when enable_core = false or enable_dashboard = false) |
 | <a name="output_dashboard_auth_mode"></a> [dashboard_auth_mode](#output\_dashboard_auth_mode) | Configured authentication mode for the Web Dashboard ('cognito', 'oidc', or 'none') |
 | <a name="output_dashboard_cloudfront_id"></a> [dashboard_cloudfront_id](#output\_dashboard_cloudfront_id) | CloudFront Distribution ID for the Web Dashboard |

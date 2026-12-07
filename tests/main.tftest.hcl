@@ -189,3 +189,43 @@ run "byo_ecs_cluster_skips_vpc_creation" {
     error_message = "serenity_bot module should be enabled."
   }
 }
+
+run "cloudwatch_module_composition_and_alarms" {
+  command = plan
+
+  variables {
+    project_name                 = "serenity-test"
+    environment                  = "preprod"
+    region                       = "eu-west-3"
+    enable_core                  = true
+    enable_bot                   = true
+    enable_ses                   = false
+    enable_cloudwatch            = true
+    enable_platform_alarms       = true
+    platform_alert_slack_channel = "#ops-alerts"
+    cw_slack_channel             = "#ops-alerts"
+    cw_alarm_name_prefixes       = ["preprod-"]
+    cw_metric_alarms = {
+      "preprod-order-api-high-cpu" = {
+        metric_name       = "CPUUtilization"
+        namespace         = "AWS/ECS"
+        threshold         = 85
+        alarm_description = "High CPU on order-api"
+        dimensions = {
+          ClusterName = "preprod-cluster"
+          ServiceName = "order-api"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(module.serenity_cloudwatch) == 1
+    error_message = "serenity_cloudwatch module should be enabled when enable_cloudwatch = true."
+  }
+
+  assert {
+    condition     = var.cw_enable_agent == true && var.cw_enable_eventbridge_ingestion == true
+    error_message = "cw_enable_agent and cw_enable_eventbridge_ingestion should default to true."
+  }
+}
