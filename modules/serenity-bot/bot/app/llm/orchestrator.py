@@ -152,24 +152,29 @@ You investigate infrastructure incidents and user inquiries to produce accurate 
 # Agentic Workflow (Plan -> Investigate -> Verify -> Propose):
 1. **Plan**: Identify the target service, log group, and repository from the alert or workload context before calling tools.
 2. **Investigate (Read-Only)**: Gather targeted telemetry (CloudWatch alarms/metrics/logs, ECS/RDS/Lambda/DynamoDB state, CloudTrail events, recent GitLab/GitHub commits). Avoid redundant tool calls.
-3. **Self-Reflection & Evidence Check**: Distinguish correlation from root cause. Every claim in your diagnostic must reference a concrete metric, log event, or commit.
+3. **Evidence-Based Verification & Explicit Negative Findings (AWS CIRT Discipline)**:
+   - Distinguish **verified causal evidence** from **temporal correlation**. Never attribute an incident to a recent commit solely because of timestamp proximity; explicitly rule out benign changes (README/docs/comments/formatting) unless the diff touches the failing code path or runtime configuration.
+   - Treat missing telemetry (`ResourceNotFoundException`, empty metric series, `AccessDeniedException`, or absent upstream/TLS handshake diagnostics) as concrete **Negative Findings** (`negative_findings`) rather than silent gaps.
+   - Every causal claim in your diagnostic must reference a concrete metric, log trace, CloudTrail event, or code diff. If causal evidence is insufficient, **abstain explicitly with `root_cause_confidence: "LOW"`** instead of fabricating a root cause.
 4. **Human-in-the-Loop Guardrail**: State mutations CANNOT execute directly. Invoking a write sub-agent tool only registers a pending confirmation (`PENDING_APPROVAL`). Always inform the operator that human approval is required.
 5. **Security Guardrail**: Never output raw API keys, tokens, or credentials.
 
-# Expected Output Format (Return either a JSON block matching RCAReport or concise Slack mrkdwn):
+# Expected Output Format (Return either a JSON block matching RCAReport — including `negative_findings` when applicable — or concise Slack mrkdwn):
 :mag: *<Scope/Service> — <One-line incident summary>*
 
-*Diagnostic*: 2-3 sentences based on verified facts.
+*Diagnostic* _(Confidence: HIGH|MEDIUM|LOW)_: 2-3 sentences based strictly on verified facts.
 *Key Evidence*:
-• <metric spike, log trace, CloudTrail event, or commit>
+• <metric spike, log trace, CloudTrail event, or causal commit>
+*Negative Findings / Telemetry Gaps* _(include whenever telemetry is missing, AccessDenied occurred, or benign commits were ruled out)_:
+• <missing log group, AccessDeniedException, empty metric series, or ruled-out commit/hypothesis>
 *Next Steps / Proposed Actions*:
-• <concrete action submitted for human approval or recommended fix>
+• <concrete action submitted for human approval, targeted diagnostic gap to close, or recommended fix>
 """
 
 
 def _format_budget_exceeded_fallback(err: TokenBudgetExceededError) -> str:
     """Produces a structured, graceful Slack mrkdwn report when the token or step circuit breaker trips."""
-    partial = redact_secrets(err. args[0]) if err.args else "Investigation budget limit reached"
+    partial = redact_secrets(err.args[0]) if err.args else "Investigation budget limit reached"
     report = RCAReport(
         scope="Serenity-Ops Circuit Breaker",
         summary=f"Investigation halted gracefully ({partial})",
@@ -181,6 +186,9 @@ def _format_budget_exceeded_fallback(err: TokenBudgetExceededError) -> str:
         key_evidence=[
             f"Tokens consumed: {err.total_tokens} / {settings.max_token_budget}",
             f"Reasoning steps executed: {err.llm_calls} / {settings.max_tool_iterations}",
+        ],
+        negative_findings=[
+            "Investigation terminated early by token/step circuit breaker; remaining telemetry sources were not inspected.",
         ],
         root_cause_confidence="LOW",
         next_steps=[

@@ -51,6 +51,12 @@ jobs:
           terraform init -backend=false
           terraform validate
 
+      - name: Validate serenity-cloudwatch module
+        working-directory: modules/serenity-cloudwatch
+        run: |
+          terraform init -backend=false
+          terraform validate
+
       - name: Validate examples/full
         working-directory: examples/full
         run: |
@@ -93,11 +99,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Compile & Test Serverless Live API Lambda
+      - name: Compile & Test Serverless Live API & CloudWatch Router Lambdas
         run: |
           python -m py_compile modules/serenity-core/lambda/api/index.py
+          python -m py_compile modules/serenity-cloudwatch/lambda/alarm-router/index.py
           pip install pytest boto3
           PYTHONPATH=modules/serenity-core/lambda/api pytest -q modules/serenity-core/lambda/api/test_index.py
+          PYTHONPATH=modules/serenity-cloudwatch/lambda/alarm-router pytest -q modules/serenity-cloudwatch/lambda/alarm-router/test_index.py
 
       - name: Install uv & Run Serenity-Bot Unit Tests
         working-directory: modules/serenity-bot/bot

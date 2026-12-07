@@ -1,7 +1,8 @@
 locals {
-  enable_core = var.create && var.enable_core
-  enable_bot  = var.create && var.enable_bot
-  enable_ses  = var.create && var.enable_ses
+  enable_core       = var.create && var.enable_core
+  enable_bot        = var.create && var.enable_bot
+  enable_ses        = var.create && var.enable_ses
+  enable_cloudwatch = var.create && var.enable_cloudwatch
 
   # Deterministic DynamoDB Hub table name when Core Hub is created so count conditions remain known at plan time
   resolved_hub_table_name = local.enable_core && var.enable_dynamodb_hub ? (
@@ -9,6 +10,7 @@ locals {
   ) : var.dynamodb_table_name
 
   ses_name_prefix = coalesce(var.ses_name_prefix, "${var.project_name}-${var.environment}")
+  cw_name_prefix  = coalesce(var.cw_name_prefix, "${var.project_name}-${var.environment}")
 }
 
 module "serenity_core" {
@@ -138,4 +140,42 @@ module "serenity_ses" {
   )
   enable_dedicated_ip_pool = var.ses_enable_dedicated_ip_pool
   tags                     = var.tags
+}
+
+module "serenity_cloudwatch" {
+  count  = local.enable_cloudwatch ? 1 : 0
+  source = "./modules/serenity-cloudwatch"
+
+  depends_on = [module.serenity_core]
+
+  name_prefix             = local.cw_name_prefix
+  environment             = var.environment
+  serenity_ops_table_name = local.resolved_hub_table_name
+  history_retention_days  = var.history_retention_days
+  enable_serenity_agent   = var.cw_enable_agent
+  agent_trusted_principal_arns = concat(
+    local.enable_bot ? [module.serenity_bot[0].tasks_iam_role_arn] : [],
+    local.enable_core && var.enable_dashboard ? [module.serenity_core[0].dashboard_api_role_arn] : [],
+  )
+
+  enable_eventbridge_ingestion = var.cw_enable_eventbridge_ingestion
+  eventbridge_alarm_states     = var.cw_eventbridge_alarm_states
+  alarm_name_prefixes          = var.cw_alarm_name_prefixes
+  exclude_alarm_name_prefixes = distinct(concat(
+    var.cw_exclude_alarm_name_prefixes,
+    local.enable_bot && var.enable_platform_alarms && trimspace(var.platform_alert_slack_channel) != "" ? [
+      "${var.bot_application}-${var.environment}-"
+    ] : []
+  ))
+
+  create_sns_topic       = var.cw_create_sns_topic
+  existing_sns_topic_arn = var.cw_existing_sns_topic_arn
+  slack_channel          = var.cw_slack_channel
+  enable_slack_secrets   = trimspace(var.cw_slack_secrets_arn) != "" || local.enable_bot
+  slack_secrets_arn = trimspace(var.cw_slack_secrets_arn) != "" ? var.cw_slack_secrets_arn : (
+    local.enable_bot ? module.serenity_bot[0].secrets_manager_secret_arn : ""
+  )
+
+  metric_alarms = var.cw_metric_alarms
+  tags          = var.tags
 }

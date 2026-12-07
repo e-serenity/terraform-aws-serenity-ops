@@ -169,7 +169,7 @@ export const Topology: React.FC<TopologyProps> = ({ setCurrentTab }) => {
                   </span>
                 </div>
                 <span className="text-xs text-slate-400 font-mono block mt-0.5">
-                  Python + LangGraph ReAct + AWS Bedrock (Claude Sonnet 4.6) + Slack Socket Mode
+                  Python + LangGraph ReAct + AWS Bedrock (Amazon Ergo + Claude Sonnet) + Slack Socket Mode
                 </span>
               </div>
             </div>

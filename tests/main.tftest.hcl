@@ -61,13 +61,18 @@ run "default_finops_and_security_hardening" {
   }
 
   assert {
-    condition     = var.llm_fallback_provider == "none"
-    error_message = "llm_fallback_provider must default to 'none' so prompts stay inside AWS by default."
+    condition     = var.llm_primary_provider == "bedrock" && var.llm_fallback_provider == "bedrock"
+    error_message = "llm_primary_provider and llm_fallback_provider must default to 'bedrock' so prompts stay strictly inside AWS Bedrock by default."
   }
 
   assert {
-    condition     = var.bot_image == "ghcr.io/e-serenity/serenity-bot:0.1.3"
-    error_message = "bot_image must default to the pinned SemVer tag :0.1.3."
+    condition     = var.llm_fallback_model == "global.anthropic.claude-sonnet-5-5"
+    error_message = "llm_fallback_model must default to 'global.anthropic.claude-sonnet-5-5' on AWS Bedrock."
+  }
+
+  assert {
+    condition     = var.bot_image == "ghcr.io/e-serenity/serenity-bot:0.1.4"
+    error_message = "bot_image must default to the pinned SemVer tag :0.1.4."
   }
 
   assert {
@@ -182,5 +187,45 @@ run "byo_ecs_cluster_skips_vpc_creation" {
   assert {
     condition     = length(module.serenity_bot) == 1
     error_message = "serenity_bot module should be enabled."
+  }
+}
+
+run "cloudwatch_module_composition_and_alarms" {
+  command = plan
+
+  variables {
+    project_name                 = "serenity-test"
+    environment                  = "preprod"
+    region                       = "eu-west-3"
+    enable_core                  = true
+    enable_bot                   = true
+    enable_ses                   = false
+    enable_cloudwatch            = true
+    enable_platform_alarms       = true
+    platform_alert_slack_channel = "#ops-alerts"
+    cw_slack_channel             = "#ops-alerts"
+    cw_alarm_name_prefixes       = ["preprod-"]
+    cw_metric_alarms = {
+      "preprod-order-api-high-cpu" = {
+        metric_name       = "CPUUtilization"
+        namespace         = "AWS/ECS"
+        threshold         = 85
+        alarm_description = "High CPU on order-api"
+        dimensions = {
+          ClusterName = "preprod-cluster"
+          ServiceName = "order-api"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(module.serenity_cloudwatch) == 1
+    error_message = "serenity_cloudwatch module should be enabled when enable_cloudwatch = true."
+  }
+
+  assert {
+    condition     = var.cw_enable_agent == true && var.cw_enable_eventbridge_ingestion == true
+    error_message = "cw_enable_agent and cw_enable_eventbridge_ingestion should default to true."
   }
 }

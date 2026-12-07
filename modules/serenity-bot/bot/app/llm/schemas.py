@@ -31,7 +31,14 @@ class RCAReport(BaseModel):
     )
     key_evidence: list[str] = Field(
         default_factory=list,
-        description="1-4 concrete evidence items (metrics, log lines, commits, CloudTrail events).",
+        description="1-4 concrete verified evidence items (metrics, log lines, commits, CloudTrail events).",
+    )
+    negative_findings: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Explicit negative findings (AWS CIRT pattern): missing log groups, AccessDenied errors, "
+            "empty metric series, absent upstream diagnostics, or benign commits/hypotheses explicitly ruled out."
+        ),
     )
     root_cause_confidence: Literal["HIGH", "MEDIUM", "LOW"] = Field(
         default="MEDIUM",
@@ -53,7 +60,7 @@ class RCAReport(BaseModel):
             return ""
         return redact_secrets(str(val).strip())
 
-    @field_validator("key_evidence", "next_steps", "tools_invoked", mode="before")
+    @field_validator("key_evidence", "negative_findings", "next_steps", "tools_invoked", mode="before")
     @classmethod
     def _clean_list_items(cls, val: object) -> list[str]:
         if isinstance(val, str):
@@ -81,8 +88,11 @@ class RCAReport(BaseModel):
             "",
             f"*Diagnostic* _(Confidence: {self.root_cause_confidence})_: {self.diagnostic}",
             f"*Key Evidence*:\n{evidence_lines}",
-            f"*Next Steps / Proposed Actions*:\n{steps_lines}",
         ]
+        if self.negative_findings:
+            neg_lines = "\n".join(f"• {item}" for item in self.negative_findings)
+            lines.append(f"*Negative Findings / Telemetry Gaps*:\n{neg_lines}")
+        lines.append(f"*Next Steps / Proposed Actions*:\n{steps_lines}")
         if self.tools_invoked:
             unique_tools = list(dict.fromkeys(self.tools_invoked))
             lines.append(f"\n_Tools inspected: `{', '.join(unique_tools[:8])}`_")
