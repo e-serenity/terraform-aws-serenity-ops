@@ -37,7 +37,7 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-core',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-core',
-    version: '0.1.3',
+    version: '0.1.4',
     isAvailable: true,
     isCore: true,
     category: 'core',
@@ -49,14 +49,14 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
     title: 'Serenity Bot',
     description:
       lang === 'fr'
-        ? 'Bot IA autonome (AWS Bedrock Claude & fallback optionnel + Slack Socket Mode) déployable seul ou couplé à Serenity-Ops. Corrèle AWS et vos intégrations Terraform (GitLab, GitHub, Datadog, Grafana, MCP...).'
-        : 'Autonomous AI Bot (AWS Bedrock Claude & optional fallback + Slack Socket Mode) deployable standalone or coupled with Serenity-Ops. Correlates AWS with your Terraform integrations (GitLab, GitHub, Datadog, Grafana, MCP...).',
+        ? 'Bot IA autonome (AWS Bedrock Amazon Ergo + fallback Claude Sonnet + Slack Socket Mode) déployable seul ou couplé à Serenity-Ops. Corrèle AWS et vos intégrations Terraform (GitLab, GitHub, Datadog, Grafana, MCP...).'
+        : 'Autonomous AI Bot (AWS Bedrock Amazon Ergo + Claude Sonnet fallback + Slack Socket Mode) deployable standalone or coupled with Serenity-Ops. Correlates AWS with your Terraform integrations (GitLab, GitHub, Datadog, Grafana, MCP...).',
     registrySource: 'e-serenity/serenity-ops/aws//modules/serenity-bot',
     registryUrl:
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-bot',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-bot',
-    version: '0.1.3',
+    version: '0.1.4',
     isAvailable: true,
     category: 'aiops',
     icon: 'Bot',
@@ -97,7 +97,7 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-ses',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-ses',
-    version: '0.1.3',
+    version: '0.1.4',
     isAvailable: true,
     category: 'secops',
     icon: 'Mail',

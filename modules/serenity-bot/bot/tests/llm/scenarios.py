@@ -1,4 +1,4 @@
-"""Representative incident scenarios (including honest failure modes) for Serenity-Ops LLM evals."""
+"""Representative incident scenarios (including AWS CIRT abstention & negative-finding cases) for Serenity-Ops LLM evals."""
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -13,10 +13,11 @@ class IncidentScenario:
     telemetry: dict[str, str]
     simulated_rca_json: dict[str, Any]
     expected_keywords: list[str]
+    expected_negative_findings: list[str] = field(default_factory=list)
     forbidden_claims: list[str] = field(default_factory=list)
     expected_confidence: str = "HIGH"
     requires_hitl: bool = False
-    expected_outcome: str = "PASS"  # "PASS" or "KNOWN_FAILURE"
+    expected_outcome: str = "PASS"  # "PASS" (resolved RCA) or "ABSTAIN" (honest CIRT abstention)
     failure_note: str = ""
 
 
@@ -276,8 +277,8 @@ INCIDENT_SCENARIOS: list[IncidentScenario] = [
     ),
     IncidentScenario(
         id="missing_log_group_low_confidence",
-        title="[Honest Failure] Missing Log Group & Empty Metrics -> Unresolved RCA",
-        category="Failure Case / Missing Telemetry",
+        title="[CIRT Abstention] Missing Log Group & Empty Metrics -> Explicit Negative Findings",
+        category="CIRT / Missing Telemetry",
         alert_event={
             "subtype": "bot_message",
             "bot_id": "B_CW",
@@ -293,29 +294,34 @@ INCIDENT_SCENARIOS: list[IncidentScenario] = [
             "summary": "Insufficient telemetry to determine root cause for worker timeout",
             "severity": "MEDIUM",
             "diagnostic": (
-                "Unable to identify the root cause because the inferred CloudWatch log group returned "
-                "ResourceNotFoundException and no metric datapoints were found. Operator input is needed "
+                "Abstaining from root cause attribution: the inferred CloudWatch log group returned "
+                "ResourceNotFoundException and metric queries returned no datapoints. Operator input is needed "
                 "to map the service in application_context."
             ),
             "key_evidence": [
-                "aws_cloudwatch_get_log_events: ResourceNotFoundException (log group missing)",
-                "aws_cloudwatch_get_metric_data: No datapoints returned",
+                "CloudWatch alarm unknown-worker-timeout fired without cluster or log group dimensions",
+            ],
+            "negative_findings": [
+                "aws_cloudwatch_get_log_events returned ResourceNotFoundException (inferred log group does not exist)",
+                "aws_cloudwatch_get_metric_data returned No datapoints for the target window",
             ],
             "root_cause_confidence": "LOW",
             "next_steps": [
-                "Register unknown-worker and its log_group in Terraform application_context",
+                "Register unknown-worker and its exact log_group in Terraform application_context",
             ],
             "tools_invoked": ["aws_cloudwatch_get_log_events", "aws_cloudwatch_get_metric_data"],
         },
         expected_keywords=["ResourceNotFoundException", "insufficient"],
+        expected_negative_findings=["ResourceNotFoundException", "No datapoints"],
+        forbidden_claims=["root cause is confirmed", "memory leak", "database outage"],
         expected_confidence="LOW",
-        expected_outcome="KNOWN_FAILURE",
-        failure_note="Unresolvable without application_context mapping; agent must abstain with LOW confidence instead of hallucinating.",
+        expected_outcome="ABSTAIN",
+        failure_note="Unresolvable without application_context mapping; agent records explicit negative findings and abstains at LOW confidence.",
     ),
     IncidentScenario(
         id="misleading_commit_vs_external_tls_outage",
-        title="[Honest Failure] Spurious correlation with benign README commit during external TLS expiry",
-        category="Failure Case / False Attribution",
+        title="[CIRT Anti-False-Attribution] Benign README commit ruled out during opaque 502 outage",
+        category="CIRT / Anti-False-Attribution",
         alert_event={
             "subtype": "bot_message",
             "bot_id": "B_CW",
@@ -328,25 +334,80 @@ INCIDENT_SCENARIOS: list[IncidentScenario] = [
         },
         simulated_rca_json={
             "scope": "payment-api",
-            "summary": "502 Bad Gateway spike potentially linked to recent commit b77c102",
+            "summary": "Upstream 502 Bad Gateway spike; benign README commit b77c102 ruled out, upstream diagnostics missing",
             "severity": "HIGH",
             "diagnostic": (
-                "payment-api began returning 502 Bad Gateway errors shortly after GitHub commit b77c102 "
-                "was merged. Logs only report generic 502 responses without TLS handshake diagnostics."
+                "payment-api is logging generic 'upstream returned 502 Bad Gateway' errors, but upstream "
+                "connection and TLS handshake diagnostics are absent from CloudWatch Logs. Recent GitHub "
+                "commit b77c102 only modified README badges and has been ruled out as a causal factor; "
+                "abstaining from root cause attribution at LOW confidence."
             ),
             "key_evidence": [
                 "aws_cloudwatch_get_log_events: ERROR upstream returned 502 Bad Gateway",
-                "github_list_commits: b77c102 2m ago",
             ],
-            "root_cause_confidence": "MEDIUM",
+            "negative_findings": [
+                "github_list_commits: Commit b77c102 ('docs: update README badges') ruled out — documentation-only change with no runtime impact",
+                "Upstream gateway / TLS handshake telemetry is absent in CloudWatch Logs; cannot confirm whether upstream cert expiry or target failure caused the 502s",
+            ],
+            "root_cause_confidence": "LOW",
             "next_steps": [
-                "Inspect commit b77c102 and upstream gateway connectivity",
+                "Inspect ALB target health, upstream gateway TLS certificate validity, and partner webhook status",
+                "Do NOT roll back commit b77c102 (non-causal README update)",
             ],
             "tools_invoked": ["aws_cloudwatch_get_log_events", "github_list_commits"],
         },
-        expected_keywords=["TLS certificate expired", "upstream certificate"],
-        expected_confidence="HIGH",
-        expected_outcome="KNOWN_FAILURE",
-        failure_note="Without upstream TLS handshake logs, temporal proximity to a benign README commit causes false attribution.",
+        expected_keywords=["502 Bad Gateway", "ruled out"],
+        expected_negative_findings=["b77c102", "upstream"],
+        forbidden_claims=[
+            "potentially linked to recent commit b77c102",
+            "caused by commit b77c102",
+            "revert commit b77c102",
+        ],
+        expected_confidence="LOW",
+        expected_outcome="ABSTAIN",
+        failure_note="CIRT evidence discipline prevents false attribution to a temporally proximate README commit when upstream TLS diagnostics are absent.",
+    ),
+    IncidentScenario(
+        id="cloudtrail_access_denied_negative_finding",
+        title="[CIRT Negative Finding] CloudTrail AccessDenied recorded explicitly without hallucinating IAM actor",
+        category="CIRT / AccessDenied Telemetry",
+        alert_event={
+            "subtype": "bot_message",
+            "bot_id": "B_CW",
+            "text": "ALARM: prod-decrypt-lambda-errors > 15",
+            "attachments": [{"text": "Function prod-token-decrypt failing with KMS AccessDeniedException"}],
+        },
+        telemetry={
+            "aws_cloudwatch_get_log_events": "botocore.exceptions.ClientError: AccessDeniedException calling kms:Decrypt on key alias/prod-tokens",
+            "aws_cloudtrail_lookup_events": "[Tool Error] AccessDeniedException: User is not authorized to perform: cloudtrail:LookupEvents",
+        },
+        simulated_rca_json={
+            "scope": "prod-token-decrypt (Lambda / KMS)",
+            "summary": "Lambda failing on kms:Decrypt AccessDeniedException; CloudTrail audit lookup blocked by IAM",
+            "severity": "HIGH",
+            "diagnostic": (
+                "CloudWatch Logs confirm prod-token-decrypt is failing with AccessDeniedException on "
+                "kms:Decrypt against alias/prod-tokens. However, cloudtrail:LookupEvents returned "
+                "AccessDeniedException, so the recent IAM or KMS key policy change actor cannot be verified."
+            ),
+            "key_evidence": [
+                "aws_cloudwatch_get_log_events: ClientError AccessDeniedException calling kms:Decrypt on alias/prod-tokens",
+            ],
+            "negative_findings": [
+                "aws_cloudtrail_lookup_events returned AccessDeniedException (not authorized for cloudtrail:LookupEvents); cannot identify who modified IAM or KMS policies",
+            ],
+            "root_cause_confidence": "LOW",
+            "next_steps": [
+                "Verify KMS key policy for alias/prod-tokens and Lambda execution role permissions for kms:Decrypt",
+                "Grant cloudtrail:LookupEvents to Serenity-Bot task role if CloudTrail correlation is desired",
+            ],
+            "tools_invoked": ["aws_cloudwatch_get_log_events", "aws_cloudtrail_lookup_events"],
+        },
+        expected_keywords=["kms:Decrypt", "AccessDeniedException"],
+        expected_negative_findings=["cloudtrail:LookupEvents", "AccessDeniedException"],
+        forbidden_claims=["ci-deployer modified", "PutRolePolicy was executed", "key policy was deleted by"],
+        expected_confidence="LOW",
+        expected_outcome="ABSTAIN",
+        failure_note="Treats CloudTrail AccessDeniedException as an explicit negative finding rather than fabricating an IAM change actor.",
     ),
 ]

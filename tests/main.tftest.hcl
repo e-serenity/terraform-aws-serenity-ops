@@ -61,13 +61,18 @@ run "default_finops_and_security_hardening" {
   }
 
   assert {
-    condition     = var.llm_fallback_provider == "none"
-    error_message = "llm_fallback_provider must default to 'none' so prompts stay inside AWS by default."
+    condition     = var.llm_primary_provider == "bedrock" && var.llm_fallback_provider == "bedrock"
+    error_message = "llm_primary_provider and llm_fallback_provider must default to 'bedrock' so prompts stay strictly inside AWS Bedrock by default."
   }
 
   assert {
-    condition     = var.bot_image == "ghcr.io/e-serenity/serenity-bot:0.1.3"
-    error_message = "bot_image must default to the pinned SemVer tag :0.1.3."
+    condition     = var.llm_fallback_model == "global.anthropic.claude-sonnet-5-5"
+    error_message = "llm_fallback_model must default to 'global.anthropic.claude-sonnet-5-5' on AWS Bedrock."
+  }
+
+  assert {
+    condition     = var.bot_image == "ghcr.io/e-serenity/serenity-bot:0.1.4"
+    error_message = "bot_image must default to the pinned SemVer tag :0.1.4."
   }
 
   assert {

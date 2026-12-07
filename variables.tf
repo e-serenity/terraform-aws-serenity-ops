@@ -235,9 +235,9 @@ variable "bot_initial_secrets" {
 }
 
 variable "bot_image" {
-  description = "Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.3)."
+  description = "Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.4)."
   type        = string
-  default     = "ghcr.io/e-serenity/serenity-bot:0.1.3"
+  default     = "ghcr.io/e-serenity/serenity-bot:0.1.4"
 }
 
 variable "bot_create_ecr_repository" {
@@ -470,21 +470,21 @@ variable "llm_primary_provider" {
 }
 
 variable "llm_primary_model" {
-  description = "Optional override for the primary LLM model ID. When empty (''), defaults to the CLAUDE_MODEL secret in AWS Secrets Manager ('global.anthropic.claude-sonnet-5-5' by default; can be set to regional inference profiles such as 'us.anthropic.claude-sonnet-5-5' to keep data within US/Canada regions or 'eu.anthropic.claude-sonnet-5-5' to keep data within EU regions)."
+  description = "Optional override for the primary LLM model ID. When empty (''), defaults to the CLAUDE_MODEL secret in AWS Secrets Manager ('global.amazon.ergo-1.0' by default — open-weights reasoning model on Bedrock; can be set to regional inference profiles such as 'us.amazon.ergo-1.0' / 'us.anthropic.claude-sonnet-5-5' for US/Canada or 'eu.anthropic.claude-sonnet-5-5' for strict EU data residency)."
   type        = string
   default     = ""
 }
 
 variable "llm_fallback_provider" {
-  description = "Optional fallback LLM provider invoked automatically when the primary provider is throttled or unavailable ('none', 'bedrock', 'openai', 'gemini', or 'anthropic'). Defaults to 'none' to prevent routing prompts outside your primary provider unless explicitly configured."
+  description = "Optional fallback LLM provider invoked automatically when the primary provider is throttled or unavailable ('bedrock', 'none', 'openai', 'gemini', or 'anthropic'). Defaults to 'bedrock' so both primary and fallback models stay strictly inside AWS Bedrock."
   type        = string
-  default     = "none"
+  default     = "bedrock"
 }
 
 variable "llm_fallback_model" {
-  description = "Optional fallback LLM model ID (e.g., 'global.openai.gpt-6.1-sol', 'eu.anthropic.claude-sonnet-5-5', or 'gemini-3.5-flash'). Defaults to '' when llm_fallback_provider = 'none'."
+  description = "Optional fallback LLM model ID (defaults to 'global.anthropic.claude-sonnet-5-5' on AWS Bedrock; can be set to regional profiles such as 'eu.anthropic.claude-sonnet-5-5', 'us.anthropic.claude-sonnet-5-5', or external models like 'global.openai.gpt-6.1-sol' / 'gemini-3.5-flash'). Ignored when llm_fallback_provider = 'none'."
   type        = string
-  default     = ""
+  default     = "global.anthropic.claude-sonnet-5-5"
 }
 
 variable "max_token_budget" {

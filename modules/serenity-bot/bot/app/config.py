@@ -30,8 +30,8 @@ class Settings:
     )
     slack_allow_direct_messages: bool = _as_bool(os.getenv("SLACK_ALLOW_DIRECT_MESSAGES"), default=True)
 
-    # LLM Settings (Unified Multi-Provider Routing with AWS Bedrock default & Fallback)
-    claude_model: str = os.getenv("CLAUDE_MODEL", "global.anthropic.claude-sonnet-5-5")
+    # LLM Settings (Unified Multi-Provider Routing: AWS Bedrock Amazon Ergo primary + Claude Sonnet fallback)
+    claude_model: str = os.getenv("CLAUDE_MODEL", "global.amazon.ergo-1.0")
     gemini_api_key: str = os.getenv("GEMINI_APIKEY", "")
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
     gemini_fallback_model: str = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.8-flash")
@@ -40,8 +40,8 @@ class Settings:
 
     llm_primary_provider: str = os.getenv("LLM_PRIMARY_PROVIDER", "bedrock")
     llm_primary_model: str = os.getenv("LLM_PRIMARY_MODEL", "")
-    llm_fallback_provider: str = os.getenv("LLM_FALLBACK_PROVIDER", "none")
-    llm_fallback_model: str = os.getenv("LLM_FALLBACK_MODEL", "")
+    llm_fallback_provider: str = os.getenv("LLM_FALLBACK_PROVIDER", "bedrock")
+    llm_fallback_model: str = os.getenv("LLM_FALLBACK_MODEL", "global.anthropic.claude-sonnet-5-5")
 
     # Agentic Guardrails, Token Budget & Circuit Breaker
     max_token_budget: int = int(os.getenv("MAX_TOKEN_BUDGET", "32000"))
@@ -91,11 +91,13 @@ class Settings:
 
     @property
     def effective_fallback_model(self) -> str:
-        if self.llm_fallback_model and self.llm_fallback_model.strip():
-            return self.llm_fallback_model.strip()
         prov = (self.llm_fallback_provider or "").strip().lower()
         if prov in ("", "none", "disabled", "off", "false"):
             return ""
+        if self.llm_fallback_model and self.llm_fallback_model.strip():
+            return self.llm_fallback_model.strip()
+        if prov in ("bedrock", "aws", "aws_bedrock"):
+            return "global.anthropic.claude-sonnet-5-5"
         if prov in ("gemini", "google", "google_genai"):
             return self.gemini_model
         return ""

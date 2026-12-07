@@ -39,7 +39,7 @@ flowchart TB
 
         subgraph AI["🤖 serenity-bot Orchestrator (ECS ARM64 - Private Subnet)"]
             BOT["Serenity Bot\n• Mode 1: Autonomous Global Read (RCA & Chat)\n• Mode 2: Write on Human Approval"]
-            BEDROCK["AWS Bedrock\n(Claude Sonnet / Converse API)\nvia NAT or Optional Private VPC Endpoint"]
+            BEDROCK["AWS Bedrock\n(Amazon Ergo + Claude Sonnet / Converse API)\nvia NAT or Optional Private VPC Endpoint"]
             BOT <--> BEDROCK
         end
 
@@ -127,16 +127,18 @@ Networking and compute resources are provisioned only when you deploy `serenity-
    When you provide an existing `cluster_arn` (with `capacity_provider_name` and `subnet_ids`), `serenity-bot` skips VPC, NAT Gateway, VPC Endpoint, and ECS cluster creation, and runs the bot service directly inside your cluster.
 3. **Bring-Your-Own VPC (`cluster_arn = ""`, `create_vpc = false`):**
    Provisions the `serenity-bot` ECS Managed Instances cluster and VPC Endpoints inside your existing `existing_vpc_id` and `subnet_ids`.
-4. **Container Image (Pinned `:0.1.3` Image vs Private AWS ECR):**
-   - **By default (`create_ecr_repository = false`):** `serenity-bot` pulls `ghcr.io/e-serenity/serenity-bot:0.1.3` so `terraform apply` works out of the box with a reproducible SemVer tag without a local Docker build step.
-   - **For production (`create_ecr_repository = true`):** Terraform provisions a private `aws_ecr_repository` in your AWS account and points ECS to it so you do not depend on an external registry. See the **[`modules/serenity-bot` guide](../modules/serenity-bot/README.md#container-image-default-013-vs-private-aws-ecr-recommended-for-production)** for the `docker buildx build --platform linux/arm64` commands to build and push your image.
+4. **Container Image (Pinned `:0.1.4` Image vs Private AWS ECR):**
+   - **By default (`create_ecr_repository = false`):** `serenity-bot` pulls `ghcr.io/e-serenity/serenity-bot:0.1.4` so `terraform apply` works out of the box with a reproducible SemVer tag without a local Docker build step.
+   - **For production (`create_ecr_repository = true`):** Terraform provisions a private `aws_ecr_repository` in your AWS account and points ECS to it so you do not depend on an external registry. See the **[`modules/serenity-bot` guide](../modules/serenity-bot/README.md#container-image-default-014-vs-private-aws-ecr-recommended-for-production)** for the `docker buildx build --platform linux/arm64` commands to build and push your image.
 
 ---
 
 ## LLM Models: AWS Bedrock & Resilient Fallback
 
-Serenity-Bot is designed with a multi-provider LLM strategy:
-* **Primary (AWS Bedrock — `global.anthropic.claude-sonnet-5-5` by default):** Communicates with Anthropic Claude on AWS Bedrock. For strict regional data residency, configure `llm_primary_model` (or `CLAUDE_MODEL` in Secrets Manager) with a geographic inference profile:
-  * **US geo:** `us.anthropic.claude-sonnet-5-5` *(keeps data within US/Canada regions)*
-  * **EU geo:** `eu.anthropic.claude-sonnet-5-5` *(keeps data within EU regions)*
-* **Optional Fallback (`llm_fallback_provider = "none"` by default):** Disabled by default so data stays strictly within AWS. When desired, set `llm_fallback_provider` and `llm_fallback_model` (e.g., `llm_fallback_provider = "openai"` with `llm_fallback_model = "global.openai.gpt-6.1-sol"`, or `llm_fallback_provider = "gemini"` with `GEMINI_APIKEY`) to automatically fail over if the primary provider is throttled or unavailable.
+Serenity-Bot uses the unified **AWS Bedrock Converse API** (`ChatBedrockConverse`) with a 100% AWS-native primary + fallback routing chain by default:
+* **Primary (AWS Bedrock — `global.amazon.ergo-1.0` by default):** Uses Amazon Ergo (open-weights MoE reasoning model, 1M context window, zero data retention under AWS Nitro, $1/$3 per 1M tokens) for cost-efficient, high-context RCA.
+* **Built-In Fallback (AWS Bedrock — `global.anthropic.claude-sonnet-5-5` by default):** Configured via `llm_fallback_provider = "bedrock"` and `llm_fallback_model = "global.anthropic.claude-sonnet-5-5"`, ensuring automatic failover if the primary model is throttled or unavailable while keeping all prompts strictly inside AWS Bedrock.
+* **Regional Data Residency & Custom Providers:** Override `llm_primary_model` / `llm_fallback_model` (or `CLAUDE_MODEL` in Secrets Manager) for geographic profiles:
+  * **US geo:** `us.amazon.ergo-1.0` + `us.anthropic.claude-sonnet-5-5` *(keeps data within US/Canada regions)*
+  * **EU geo:** `eu.anthropic.claude-sonnet-5-5` with `llm_fallback_provider = "none"` *(keeps data strictly within EU regions)*
+  * **External Fallback (Opt-in):** Set `llm_fallback_provider` to `openai`, `gemini`, or `anthropic` with the corresponding API key if cross-cloud failover is desired.

@@ -3,11 +3,11 @@
 **Autonomous RCA & Human-in-the-Loop AI Orchestrator for AWS, Powered by Bedrock & Slack Socket Mode.**
 
 [![Terraform Module](https://img.shields.io/badge/Terraform_Registry-e--serenity%2Fserenity--ops%2Faws%2F%2Fmodules%2Fserenity--bot-7B42BC?style=flat-square&logo=terraform&logoColor=white)](https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-bot)
-[![AWS Bedrock](https://img.shields.io/badge/AI-AWS_Bedrock_(Claude_Sonnet)-FF9900?style=flat-square&logo=amazon-web-services&logoColor=white)](https://aws.amazon.com/bedrock/)
+[![AWS Bedrock](https://img.shields.io/badge/AI-AWS_Bedrock_(Ergo_%2B_Claude_Sonnet)-FF9900?style=flat-square&logo=amazon-web-services&logoColor=white)](https://aws.amazon.com/bedrock/)
 [![Zero Inbound Ports](https://img.shields.io/badge/Network-Slack_Socket_Mode_(0_Inbound_Ports)-10B981?style=flat-square)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-bot/ecs-service.tf)
 [![Standalone or Hub](https://img.shields.io/badge/Mode-Self--Contained_VPC_&_ECS_%7C_BYO_ECS_Cluster-3B82F6?style=flat-square)](#deployment-modes)
 
-[Key Capabilities](#key-capabilities) · [Security Model (2 Modes)](#security--iam-permission-model) · [Deployment Modes](#deployment-modes) · [Container Image: Default `:0.1.3` vs Private AWS ECR](#container-image-default-013-vs-private-aws-ecr-recommended-for-production) · [Inputs](#inputs) · [Outputs](#outputs)
+[Key Capabilities](#key-capabilities) · [Security Model (2 Modes)](#security--iam-permission-model) · [Deployment Modes](#deployment-modes) · [Container Image: Default `:0.1.4` vs Private AWS ECR](#container-image-default-014-vs-private-aws-ecr-recommended-for-production) · [Inputs](#inputs) · [Outputs](#outputs)
 
 `source = "e-serenity/serenity-ops/aws//modules/serenity-bot"`
 
@@ -15,7 +15,7 @@
 
 **Serenity-Bot** is the AI CloudSecOps & AIOps orchestrator of the **[Serenity-Ops](https://github.com/e-serenity/terraform-aws-serenity-ops)** suite. It runs as a private container on **AWS ECS (ARM64)** with no inbound ports exposed to the internet via **Slack Socket Mode**, and communicates privately with **AWS Bedrock**.
 
-1. **Real-Time Alert Analysis (RCA):** Listens to your Slack alert channels (where invited) or EventBridge, correlates signals across AWS services (`CloudWatch Alarms/Metrics/Logs`, `ECS`, `RDS`, `CloudTrail`, `DynamoDB`, `Lambda`, plus custom MCP servers) as well as your opt-in integrations (`GitHub`, `GitLab`, `Datadog`, `Grafana`) and your Terraform `application_context` map, and posts an actionable Root Cause Analysis in-thread.
+1. **Real-Time Alert Analysis (RCA) & AWS CIRT Evidence Discipline:** Listens to your Slack alert channels (where invited) or EventBridge, correlates signals across AWS services (`CloudWatch Alarms/Metrics/Logs`, `ECS`, `RDS`, `CloudTrail`, `DynamoDB`, `Lambda`, plus custom MCP servers) as well as your opt-in integrations (`GitHub`, `GitLab`, `Datadog`, `Grafana`) and your Terraform `application_context` map, and posts a validated `RCAReport` in-thread. Missing telemetry, `AccessDeniedException` errors, and ruled-out benign commits are reported as explicit `negative_findings` with `LOW`-confidence abstention rather than false attribution (see [`bot/tests/llm/RESULTS.md`](./bot/tests/llm/RESULTS.md)).
 2. **Web & Slack Chatbot:** Answers infrastructure, log, and deployment questions in real time (*"Which alarms are currently firing?"*, *"Which GitLab commit caused the RDS latency spike?"*) via Slack or inside the `serenity-ops` Web Console.
 3. **Human-in-the-Loop Remediation:** Proposes and executes write actions by assuming scoped sub-agent IAM roles (`serenity-agent-ses`, `serenity-agent-cw`) only after explicit human approval (`Approve` / `Reject`).
 4. **Self-Contained by Default or Bring-Your-Own ECS Cluster:** By default (`cluster_arn = ""`), `serenity-bot` provisions its own dedicated VPC, single NAT Gateway, S3 Gateway VPC Endpoint (plus an optional Bedrock Interface Endpoint, disabled by default via `enable_bedrock_endpoint = false`), and ARM64 ECS Managed Instances cluster (~$35–$40/mo). If you pass an existing `cluster_arn`, `serenity-bot` skips VPC and ECS cluster creation and deploys the service directly onto your existing infrastructure (~$4/mo compute).
@@ -31,7 +31,7 @@
 
 ### Option 1: Default Mode (Creates VPC, Endpoints & ECS Cluster Automatically)
 
-By default, no networking or ECS variables are required. `serenity-bot` provisions its own VPC, NAT Gateway, S3 Gateway VPC Endpoint, and ARM64 ECS Managed Instances cluster, and pulls the pinned `ghcr.io/e-serenity/serenity-bot:0.1.3` image so the service starts on the first `terraform apply`:
+By default, no networking or ECS variables are required. `serenity-bot` provisions its own VPC, NAT Gateway, S3 Gateway VPC Endpoint, and ARM64 ECS Managed Instances cluster, and pulls the pinned `ghcr.io/e-serenity/serenity-bot:0.1.4` image so the service starts on the first `terraform apply`:
 
 ```hcl
 module "serenity_bot" {
@@ -90,33 +90,35 @@ module "serenity_bot" {
 
 Serenity-Bot uses a resilient multi-provider LLM architecture:
 
-### 1. Primary Engine: AWS Bedrock (`global.anthropic.claude-sonnet-5-5`)
-By default, the bot communicates with **AWS Bedrock** using `global.anthropic.claude-sonnet-5-5`. To enforce strict geographic data residency for compliance (e.g., GDPR), override `llm_primary_model` (or `CLAUDE_MODEL` in Secrets Manager) with a regional inference profile:
-- **US geo:** `us.anthropic.claude-sonnet-5-5` *(keeps data within US/Canada regions)*
-- **EU geo:** `eu.anthropic.claude-sonnet-5-5` *(keeps data within EU regions)*
+### 1. Primary Engine: AWS Bedrock — Amazon Ergo (`global.amazon.ergo-1.0`)
+By default, the bot communicates with **AWS Bedrock** via the unified **Converse API** (`ChatBedrockConverse`) using **Amazon Ergo** (`global.amazon.ergo-1.0`, open-weights MoE reasoning model with 1M context window, zero data retention under AWS Nitro, and $1/$3 per 1M tokens).
+
+### 2. Built-In Resilient Fallback: AWS Bedrock — Claude Sonnet (`global.anthropic.claude-sonnet-5-5`)
+By default, `llm_fallback_provider` is set to `"bedrock"` with `llm_fallback_model = "global.anthropic.claude-sonnet-5-5"`, so if the primary model is throttled or unavailable, Serenity-Bot automatically fails over **strictly inside AWS Bedrock** without sending prompts outside your AWS account.
+
+For strict geographic data residency (e.g., GDPR), override `llm_primary_model` and `llm_fallback_model` (or `CLAUDE_MODEL` in Secrets Manager) with regional inference profiles:
+- **US geo:** `us.amazon.ergo-1.0` (primary) + `us.anthropic.claude-sonnet-5-5` (fallback) *(keeps data within US/Canada regions)*
+- **EU geo:** `eu.anthropic.claude-sonnet-5-5` with `llm_fallback_provider = "none"` *(keeps data strictly within EU regions)*
 
 > **Important:**
 > **Anthropic Claude on AWS Bedrock (One-Time Use Case Form):**
-> Serverless foundation models are now automatically enabled across all AWS commercial regions upon first invocation—the legacy "Model access" page has been retired by AWS. 
-> However, for **Anthropic models**, first-time users must submit their company & use case details in the **Amazon Bedrock Console** before access is completed, as required for AWS Marketplace subscription validation.
+> Serverless foundation models are automatically enabled across AWS commercial regions upon first invocation. However, for **Anthropic models** (used by the default Bedrock fallback or when selected as primary), first-time accounts may need to submit their company & use case details once in the **Amazon Bedrock Console**.
 
-### 2. Optional Resilient Fallback (`llm_fallback_provider = "none"` by Default)
-By default, `llm_fallback_provider` is set to `"none"` so prompts never leave your primary AWS Bedrock boundary unless explicitly configured.
-To prevent downtime if your primary model is rate-limited or undergoing maintenance, you can configure a fallback model:
+To disable fallback or route fallback to an external provider:
 ```hcl
 llm_primary_provider  = "bedrock"
 llm_primary_model     = "eu.anthropic.claude-sonnet-5-5"
-llm_fallback_provider = "openai" # or "bedrock", "gemini", "anthropic"
-llm_fallback_model    = "global.openai.gpt-6.1-sol"
+llm_fallback_provider = "none" # or "bedrock", "openai", "gemini", "anthropic"
+llm_fallback_model    = ""
 ```
 ⚠️ *Note: Enabling a non-Bedrock fallback provider (`openai`, `gemini`, `anthropic`) sends fallback prompts outside your AWS account.*
 
-## Container Image: Default `:0.1.3` vs Private AWS ECR (Recommended for Production)
+## Container Image: Default `:0.1.4` vs Private AWS ECR (Recommended for Production)
 
 ### 1. Default Behavior (`create_ecr_repository = false`): Pinned SemVer Image
 To let you test `serenity-bot` in a single `terraform apply` without building an ARM64 Docker image first, `image` defaults to the pinned SemVer release image:
 ```hcl
-image = "ghcr.io/e-serenity/serenity-bot:0.1.3"
+image = "ghcr.io/e-serenity/serenity-bot:0.1.4"
 ```
 > **Note:**
 > While convenient for evaluation and quickstarts, pulling from an external registry (`ghcr.io`) introduces an external dependency during ECS task launches or restarts.
@@ -228,11 +230,11 @@ For production environments, we recommend hosting the container image inside you
 | <a name="input_existing_vpc_id"></a> [existing_vpc_id](#input\_existing_vpc_id) | Existing VPC ID (required when cluster_arn is empty and create_vpc = false) | `string` | `""` | no |
 | <a name="input_gitlab_allowed_namespace"></a> [gitlab_allowed_namespace](#input\_gitlab_allowed_namespace) | Optional allowed GitLab group/namespace prefix (e.g., 'my-org/') | `string` | `""` | no |
 | <a name="input_history_retention_days"></a> [history_retention_days](#input\_history_retention_days) | Retention period in days for incident history, chat messages, and audit records via native DynamoDB TTL | `number` | `90` | no |
-| <a name="input_image"></a> [image](#input\_image) | Container image URI used when create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.3) for reproducible zero-build deployments. | `string` | `"ghcr.io/e-serenity/serenity-bot:0.1.3"` | no |
+| <a name="input_image"></a> [image](#input\_image) | Container image URI used when create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.4) for reproducible zero-build deployments. | `string` | `"ghcr.io/e-serenity/serenity-bot:0.1.4"` | no |
 | <a name="input_initial_secrets"></a> [initial_secrets](#input\_initial_secrets) | Optional initial secrets map to seed into AWS Secrets Manager when create_secrets = true (merged over defaults). Prefer populating secrets directly in AWS Secrets Manager or passing 'existing_secret_arn' in production to avoid storing tokens in Terraform state. | `map(string)` | `{}` | no |
-| <a name="input_llm_fallback_model"></a> [llm_fallback_model](#input\_llm_fallback_model) | Optional fallback LLM model ID (e.g., 'global.openai.gpt-6.1-sol', 'eu.anthropic.claude-sonnet-5-5', or 'gemini-3.5-flash'). Defaults to '' when llm_fallback_provider = 'none'. | `string` | `""` | no |
-| <a name="input_llm_fallback_provider"></a> [llm_fallback_provider](#input\_llm_fallback_provider) | Optional fallback LLM provider invoked automatically when the primary provider is throttled or unavailable ('none', 'bedrock', 'openai', 'gemini', or 'anthropic'). Defaults to 'none' to prevent routing prompts outside your primary provider unless explicitly configured. | `string` | `"none"` | no |
-| <a name="input_llm_primary_model"></a> [llm_primary_model](#input\_llm_primary_model) | Optional override for the primary LLM model ID. When empty (''), defaults to the CLAUDE_MODEL secret in AWS Secrets Manager ('global.anthropic.claude-sonnet-5-5' by default; can be set to regional inference profiles such as 'us.anthropic.claude-sonnet-5-5' to keep data within US/Canada regions or 'eu.anthropic.claude-sonnet-5-5' to keep data within EU regions). | `string` | `""` | no |
+| <a name="input_llm_fallback_model"></a> [llm_fallback_model](#input\_llm_fallback_model) | Optional fallback LLM model ID (defaults to 'global.anthropic.claude-sonnet-5-5' on AWS Bedrock; can be set to regional profiles such as 'eu.anthropic.claude-sonnet-5-5', 'us.anthropic.claude-sonnet-5-5', or external models like 'global.openai.gpt-6.1-sol' / 'gemini-3.5-flash'). Ignored when llm_fallback_provider = 'none'. | `string` | `"global.anthropic.claude-sonnet-5-5"` | no |
+| <a name="input_llm_fallback_provider"></a> [llm_fallback_provider](#input\_llm_fallback_provider) | Optional fallback LLM provider invoked automatically when the primary provider is throttled or unavailable ('bedrock', 'none', 'openai', 'gemini', or 'anthropic'). Defaults to 'bedrock' so both primary and fallback models stay strictly inside AWS Bedrock. | `string` | `"bedrock"` | no |
+| <a name="input_llm_primary_model"></a> [llm_primary_model](#input\_llm_primary_model) | Optional override for the primary LLM model ID. When empty (''), defaults to the CLAUDE_MODEL secret in AWS Secrets Manager ('global.amazon.ergo-1.0' by default — open-weights reasoning model on Bedrock; can be set to regional inference profiles such as 'us.amazon.ergo-1.0' / 'us.anthropic.claude-sonnet-5-5' for US/Canada or 'eu.anthropic.claude-sonnet-5-5' for strict EU data residency). | `string` | `""` | no |
 | <a name="input_llm_primary_provider"></a> [llm_primary_provider](#input\_llm_primary_provider) | Primary LLM provider for the orchestrator ('bedrock', 'gemini', 'anthropic', or 'openai') | `string` | `"bedrock"` | no |
 | <a name="input_max_token_budget"></a> [max_token_budget](#input\_max_token_budget) | Maximum total token budget (input + output) per incident investigation before triggering a graceful circuit breaker | `number` | `32000` | no |
 | <a name="input_max_tool_iterations"></a> [max_tool_iterations](#input\_max_tool_iterations) | Maximum number of LLM reasoning/tool steps per investigation session | `number` | `12` | no |
