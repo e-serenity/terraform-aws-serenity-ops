@@ -24,6 +24,7 @@ In your Terraform configuration ([`examples/full/main.tf`](../examples/full/main
 
 | Variable | Description | Example |
 | :--- | :--- | :--- |
+| `cw_slack_channel` | Channel where `serenity-cloudwatch` forwards region-wide CloudWatch Alarm State Changes (`enable_cloudwatch = true`) | `"#alerts-prod"` or `"C0123456789"` |
 | `enable_platform_alarms` | Enables CloudWatch alarms monitoring the Serenity-Ops bot container itself | `true` or `false` |
 | `platform_alert_slack_channel` | Channel where the Serenity-Ops SNS Lambda posts its own platform alarms | `"#cloudsecops"` or `"C01234ABCD"` |
 | `slack_allowed_channel_ids` | Optional allowlist of Slack channel IDs where the bot can respond to mentions and alerts (empty = all channels where invited) | `["C0123456789"]` |
@@ -33,7 +34,7 @@ In your Terraform configuration ([`examples/full/main.tf`](../examples/full/main
 ### Where Do Alerts Come From?
 
 1. **Application & Infrastructure Workload Alerts:**
-   - **AWS CloudWatch:** Sent to your alert channel (e.g. `#alerts-prod`) via **AWS Chatbot** or an SNS/Lambda integration.
+   - **AWS CloudWatch:** Automatically captured and forwarded via **`modules/serenity-cloudwatch`** (`enable_cloudwatch = true` + `cw_slack_channel`, using EventBridge `CloudWatch Alarm State Change` -> SNS -> ARM64 Router Lambda), **AWS Chatbot**, or an existing SNS integration.
    - **Datadog:** Forwarded through the official Datadog Slack integration (e.g. `@slack-alerts-prod` in Monitor notifications).
    - **Grafana / Alertmanager:** Delivered via a Slack *Contact Point*.
    *As soon as the alert appears in a channel where `@SerenityOps` is present, the bot intercepts it and initiates an automated thread investigation.*

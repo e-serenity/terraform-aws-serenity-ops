@@ -505,6 +505,7 @@ def _get_live_state(user_ctx: dict | None = None):
             })
 
     cw_alarms = []
+    seen_alarm_names = set()
     try:
         paginator = (
             cw_client.DescribeAlarms(MaxRecords=50)
@@ -518,8 +519,10 @@ def _get_live_state(user_ctx: dict | None = None):
                 if state_val == "ALARM"
                 else ("INSUFFICIENT_DATA" if state_val == "INSUFFICIENT_DATA" else "OK")
             )
+            alarm_name = alarm.get("AlarmName", "alarm")
+            seen_alarm_names.add(alarm_name)
             cw_alarms.append({
-                "name": alarm.get("AlarmName", "alarm"),
+                "name": alarm_name,
                 "namespace": alarm.get("Namespace", "AWS/Custom"),
                 "metric": alarm.get("MetricName", "Metric"),
                 "threshold": f"{alarm.get('ComparisonOperator', '>=')} {alarm.get('Threshold', '')}",
@@ -528,6 +531,30 @@ def _get_live_state(user_ctx: dict | None = None):
             })
     except Exception:
         pass
+
+    cw_hub_items = _query_pk(table, "MOD#serenity-cw", limit=50)
+    for item in cw_hub_items:
+        sk = item.get("SK", "")
+        if not sk.startswith("ALARM#"):
+            continue
+        alarm_name = item.get("name") or sk.replace("ALARM#", "")
+        if not alarm_name or alarm_name in seen_alarm_names:
+            continue
+        state_val = item.get("state", "OK")
+        mapped_state = (
+            "ALARM"
+            if state_val == "ALARM"
+            else ("INSUFFICIENT_DATA" if state_val == "INSUFFICIENT_DATA" else "OK")
+        )
+        seen_alarm_names.add(alarm_name)
+        cw_alarms.append({
+            "name": alarm_name,
+            "namespace": item.get("namespace", "AWS/Custom"),
+            "metric": item.get("metric", "Metric"),
+            "threshold": str(item.get("threshold", "Configured")),
+            "state": mapped_state,
+            "updatedAt": str(item.get("updated_at", ""))[:19],
+        })
 
     ops_items = _query_pk(table, "SERENITY#OPS", limit=50)
     legacy_inc_items = _query_pk(table, "SERENITY#INCIDENTS", limit=50)
@@ -720,6 +747,12 @@ def _execute_subagent_action(
         ses_v2.put_suppressed_destination(EmailAddress=email, Reason=reason)
         return f"Address '{_mask_email(str(email))}' added to SES suppression list ({reason})."
 
+    if action_name == "delete_alarms":
+        alarm_name = (params or {}).get("alarm_name") or target
+        cw = session.client("cloudwatch", region_name=REGION)
+        cw.delete_alarms(AlarmNames=[alarm_name])
+        return f"CloudWatch alarm '{alarm_name}' (ManagedBy=serenity-ops) deleted."
+
     if action_name == "put_metric_alarm" or "cw" in role_arn or "cloudwatch" in role_arn:
         alarm_name = (params or {}).get("alarm_name") or target
         metric_name = (params or {}).get("metric_name", "CPUUtilization")
@@ -729,18 +762,29 @@ def _execute_subagent_action(
         evaluation_periods = int((params or {}).get("evaluation_periods", 1))
         period_seconds = int((params or {}).get("period_seconds", 60))
         statistic = (params or {}).get("statistic", "Average")
+        raw_dims = (params or {}).get("dimensions") or {}
+        alarm_desc = str((params or {}).get("alarm_description") or "")
         cw = session.client("cloudwatch", region_name=REGION)
-        cw.put_metric_alarm(
-            AlarmName=alarm_name,
-            MetricName=metric_name,
-            Namespace=namespace,
-            Threshold=threshold,
-            ComparisonOperator=comparison_operator,
-            EvaluationPeriods=evaluation_periods,
-            Period=period_seconds,
-            Statistic=statistic,
-            Tags=[{"Key": "ManagedBy", "Value": "serenity-ops"}],
-        )
+        put_kwargs = {
+            "AlarmName": alarm_name,
+            "MetricName": metric_name,
+            "Namespace": namespace,
+            "Threshold": threshold,
+            "ComparisonOperator": comparison_operator,
+            "EvaluationPeriods": evaluation_periods,
+            "Period": period_seconds,
+            "Statistic": statistic,
+            "Tags": [{"Key": "ManagedBy", "Value": "serenity-ops"}],
+        }
+        if isinstance(raw_dims, dict) and raw_dims:
+            put_kwargs["Dimensions"] = [
+                {"Name": str(k), "Value": str(v)}
+                for k, v in raw_dims.items()
+                if str(k).strip() and str(v).strip()
+            ]
+        if alarm_desc:
+            put_kwargs["AlarmDescription"] = alarm_desc[:255]
+        cw.put_metric_alarm(**put_kwargs)
         return f"CloudWatch alarm '{alarm_name}' created on {namespace}/{metric_name}."
 
     return f"Action '{action_name}' recorded as approved."

@@ -1,11 +1,12 @@
 # Full Serenity-Ops Suite Example (`examples/full`)
 
-Deploys the complete [Serenity-Ops](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/README.md) platform via the root module (`enable_core = true`, `enable_bot = true`, `enable_ses = true`), connecting all modules through the central DynamoDB Hub table.
+Deploys the complete [Serenity-Ops](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/README.md) platform via the root module (`enable_core = true`, `enable_bot = true`, `enable_cloudwatch = true`, `enable_ses = true`), connecting all modules through the central DynamoDB Hub table.
 
 ## What This Example Provisions
 
 - **`serenity-core`:** Central DynamoDB Hub table (`enable_dynamodb_hub = true`) and CloudFront OAC + S3 + ARM64 Live API Lambda Web Console (`enable_dashboard = true`), protected by fail-closed Edge IP filtering (`dashboard_allowed_ips` — update `["203.0.113.10/32"]` to your VPN or office CIDR before applying) and **AWS Cognito authentication** (`dashboard_auth_mode = "cognito"`, OAuth 2.0 PKCE + RS256 JWT verification, `$0/mo` Free Tier).
-- **`serenity-bot`:** Self-contained VPC/ECS Graviton deployment with Slack Socket Mode, GitHub connector (`enable_github = true`), Secrets Manager placeholder (`bot_create_secrets = true`), and a sample `application_context` map for RCA grounding.
+- **`serenity-bot`:** Self-contained VPC/ECS Graviton deployment with Slack Socket Mode, AWS Bedrock Converse API (`global.amazon.ergo-1.0` primary + `global.anthropic.claude-sonnet-5-5` fallback), GitHub connector (`enable_github = true`), Secrets Manager placeholder (`bot_create_secrets = true`), and a sample `application_context` map for RCA grounding.
+- **`serenity-cloudwatch`:** Region-wide EventBridge CloudWatch alarm state ingestion (`cw_enable_eventbridge_ingestion = true`), SNS + ARM64 router Lambda (`MOD#serenity-cw` DynamoDB Hub sync & optional Slack dispatch via `cw_slack_channel`), a sample declarative alarm (`preprod-order-api-high-cpu`), and the tag-scoped `serenity-agent-cw` IAM role (`cw_enable_agent = true`).
 - **`serenity-ses`:** AWS SES v2 bounce/complaint feedback pipeline (`enable_ses = true`) using the shared SES IP pool (`ses_enable_dedicated_ip_pool = false`) and the scoped `serenity-agent-ses` IAM role (`ses_enable_agent = true`).
 
 ## Usage
@@ -43,3 +44,5 @@ After `terraform apply`:
 | `bot_ecs_cluster_arn` | ECS Managed Instances cluster ARN (when `enable_bot = true`) |
 | `bot_vpc_id` | Bot VPC ID (when `enable_bot = true` and created/managed by serenity-bot) |
 | `bot_ecr_repository_url` | Bot ECR Repository URL (when `enable_bot = true`) |
+| `cw_agent_role_arn` | Scoped `serenity-agent-cw` IAM Role ARN (when `enable_cloudwatch = true`) |
+| `cw_sns_topic_arn` | SNS Topic ARN receiving CloudWatch alarm notifications (when `enable_cloudwatch = true`) |

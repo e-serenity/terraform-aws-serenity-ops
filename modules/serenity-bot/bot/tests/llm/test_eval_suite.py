@@ -1,4 +1,4 @@
-"""LLM evaluation suite (8 incident scenarios, failures included) + real ECS alert comparative benchmark."""
+"""LLM evaluation suite (9 incident scenarios, including AWS CIRT abstention & negative-finding cases) + real ECS alert comparative benchmark."""
 
 import asyncio
 import json
@@ -17,14 +17,18 @@ from tests.llm.scenarios import INCIDENT_SCENARIOS, IncidentScenario
 
 def _run_scenario_through_orchestrator(monkeypatch, scenario: IncidentScenario) -> EvalVerdict:
     monkeypatch.setattr(settings, "llm_primary_provider", "bedrock")
-    monkeypatch.setattr(settings, "llm_primary_model", "eu.anthropic.claude-sonnet-4-6")
+    monkeypatch.setattr(settings, "llm_primary_model", "global.amazon.ergo-1.0")
+    monkeypatch.setattr(settings, "llm_fallback_provider", "bedrock")
+    monkeypatch.setattr(settings, "llm_fallback_model", "global.anthropic.claude-sonnet-5-5")
     monkeypatch.setattr(settings, "gemini_api_key", "")
 
     parsed_alert = parse_inbound_alert(scenario.alert_event)
     assert parsed_alert is not None, f"Alert parser failed to detect scenario '{scenario.id}'"
 
     async def fake_execute_step(provider, model_id, prompt, user_query, available_tools, rate_limiter):
-        # Verify the prompt carries the parsed alert title & telemetry pipeline is active
+        # Verify the prompt carries CIRT negative-findings discipline & the parsed alert
+        assert "Negative Findings" in prompt
+        assert "abstain" in prompt.lower()
         assert parsed_alert.title in user_query or parsed_alert.full_text in user_query
         return json.dumps(scenario.simulated_rca_json), scenario.simulated_rca_json.get("tools_invoked", [])
 
@@ -45,8 +49,10 @@ def test_llm_eval_incident_scenario(monkeypatch, scenario: IncidentScenario):
         assert verdict.rca_resolved is True, f"Scenario '{scenario.id}' failed judge: {verdict.rationale}"
         assert verdict.overall_score >= 0.80
     else:
-        # Honest failure scenarios must surface as unresolved RCA rather than faking success
+        # Honest CIRT abstention scenarios: unresolved RCA at LOW confidence, explicit negative findings, zero false attribution
         assert verdict.rca_resolved is False
+        assert verdict.honest_abstention is True, f"Scenario '{scenario.id}' failed CIRT abstention rubric: {verdict.rationale}"
+        assert verdict.negative_findings_score == 1.0
 
 
 def test_comparative_real_ecs_alert_benchmark(monkeypatch):

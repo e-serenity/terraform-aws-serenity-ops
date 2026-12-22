@@ -15,8 +15,13 @@ from app.core.utils.redaction import (
     redact_secrets,
 )
 from app.llm.budget import TokenBudgetExceededError, TokenBudgetTracker
-from app.llm.orchestrator import process_investigation
-from app.llm.providers import get_model_routing_chain, is_provider_available
+from app.llm.orchestrator import _extract_text_blocks, generate_system_prompt, process_investigation
+from app.llm.providers import (
+    _infer_bedrock_provider,
+    build_chat_model,
+    get_model_routing_chain,
+    is_provider_available,
+)
 from app.llm.schemas import RCAReport, parse_or_validate_rca_output
 
 
@@ -143,6 +148,7 @@ def test_multi_model_routing_and_placeholder_handling(monkeypatch):
     monkeypatch.setattr(settings, "llm_primary_provider", "bedrock")
     monkeypatch.setattr(settings, "llm_primary_model", "eu.anthropic.claude-sonnet-4-6")
     monkeypatch.setattr(settings, "llm_fallback_provider", "gemini")
+    monkeypatch.setattr(settings, "llm_fallback_model", "")
     monkeypatch.setattr(settings, "gemini_api_key", "to-fill-manually")
 
     # When Gemini secret is still "to-fill-manually", fallback should be excluded automatically
@@ -203,3 +209,73 @@ def test_slack_access_control_allowlists(monkeypatch):
     assert _is_user_allowed("U_SRE_ADMIN") is True
     assert _is_user_allowed("U_GUEST") is False
     assert _is_user_allowed(None) is False
+
+
+def test_bedrock_ergo_primary_and_sonnet_fallback_defaults(monkeypatch):
+    monkeypatch.setattr(settings, "llm_primary_provider", "bedrock")
+    monkeypatch.setattr(settings, "llm_primary_model", "")
+    monkeypatch.setattr(settings, "claude_model", "global.amazon.ergo-1.0")
+    monkeypatch.setattr(settings, "llm_fallback_provider", "bedrock")
+    monkeypatch.setattr(settings, "llm_fallback_model", "global.anthropic.claude-sonnet-5-5")
+
+    chain = get_model_routing_chain()
+    assert chain == [
+        ("bedrock", "global.amazon.ergo-1.0", False),
+        ("bedrock", "global.anthropic.claude-sonnet-5-5", True),
+    ]
+
+    assert _infer_bedrock_provider("global.amazon.ergo-1.0") == "amazon"
+    assert _infer_bedrock_provider("us.amazon.ergo-1.0") == "amazon"
+    assert _infer_bedrock_provider("eu.anthropic.claude-sonnet-5-5") == "anthropic"
+    assert _infer_bedrock_provider("global.openai.gpt-6.1-sol") == "openai"
+
+    ergo_model = build_chat_model("bedrock", "global.amazon.ergo-1.0")
+    assert ergo_model.model_id == "global.amazon.ergo-1.0"
+    assert ergo_model.provider == "amazon"
+    assert ergo_model.max_tokens == 8192
+    assert ergo_model.temperature == 1.0
+    assert ergo_model.top_p == 0.99
+
+    sonnet_model = build_chat_model("bedrock", "global.anthropic.claude-sonnet-5-5")
+    assert sonnet_model.model_id == "global.anthropic.claude-sonnet-5-5"
+    assert sonnet_model.provider == "anthropic"
+    assert sonnet_model.max_tokens == 4096
+
+
+def test_extract_text_blocks_strips_reasoning_content():
+    converse_blocks = [
+        {"type": "reasoning_content", "reasoning_content": {"text": "Internal chain of thought..."}},
+        {"type": "text", "text": ":mag: *order-api — Root cause verified*"},
+    ]
+    extracted = _extract_text_blocks(converse_blocks)
+    assert "Internal chain of thought" not in extracted
+    assert extracted == ":mag: *order-api — Root cause verified*"
+
+
+def test_cirt_negative_findings_schema_and_prompt():
+    prompt = generate_system_prompt([])
+    assert "Negative Findings" in prompt
+    assert "abstain" in prompt.lower()
+
+    json_block = """```json
+    {
+      "scope": "payment-api",
+      "summary": "Insufficient telemetry to confirm upstream 502 root cause",
+      "severity": "HIGH",
+      "diagnostic": "Logs show generic 502 errors, but upstream TLS handshake diagnostics are unavailable.",
+      "key_evidence": ["aws_cloudwatch_get_log_events: ERROR upstream returned 502 Bad Gateway"],
+      "negative_findings": [
+        "Ruled out GitHub commit b77c102 (README docs-only change; no runtime code modified)",
+        "Upstream TLS handshake logs absent; token ghp_1234567890abcdefghijklmn redacted"
+      ],
+      "root_cause_confidence": "LOW",
+      "next_steps": ["Inspect ALB target health and upstream TLS certificate expiry"]
+    }
+    ```"""
+    formatted, report = parse_or_validate_rca_output(json_block)
+    assert isinstance(report, RCAReport)
+    assert len(report.negative_findings) == 2
+    assert "ghp_1234567890abcdefghijklmn" not in formatted
+    assert "[REDACTED_GITHUB_TOKEN]" in formatted
+    assert "*Negative Findings / Telemetry Gaps*:" in formatted
+    assert "Ruled out GitHub commit b77c102" in formatted

@@ -1,14 +1,15 @@
 """Multi-Provider LLM Factory & Resilient Hybrid Routing for Serenity-Ops.
 
 Supports:
-- AWS Bedrock (`bedrock`): Anthropic Claude 3.5/3.7/4.x Sonnet, Haiku, Amazon Nova.
+- AWS Bedrock (`bedrock`): Amazon Ergo (`global.amazon.ergo-1.0`), Anthropic Claude Sonnet/Haiku,
+  Amazon Nova, and OpenAI models via the unified Bedrock Converse API (`ChatBedrockConverse`).
 - Google Gemini API (`gemini`): Gemini 2.5 / 3.x Flash & Pro via `ChatGoogleGenerativeAI`.
 - Anthropic Direct API (`anthropic`) & OpenAI API (`openai`) via `init_chat_model`.
 """
 
 from typing import Any
 from langchain.chat_models import init_chat_model
-from langchain_aws import ChatBedrock
+from langchain_aws import ChatBedrockConverse
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -20,6 +21,36 @@ from app.core.utils.redaction import is_configured_secret
 logger = get_logger("llm.providers")
 
 SUPPORTED_PROVIDERS = ("bedrock", "gemini", "anthropic", "openai")
+_BEDROCK_GEO_PREFIXES = ("global", "us", "eu", "ap", "apac", "jp", "au", "us-gov")
+_BEDROCK_KNOWN_PROVIDERS = (
+    "amazon",
+    "anthropic",
+    "openai",
+    "meta",
+    "mistral",
+    "cohere",
+    "deepseek",
+    "ai21",
+    "qwen",
+    "writer",
+)
+
+
+def _infer_bedrock_provider(model_id: str) -> str | None:
+    """Infers the Bedrock model provider from standard or cross-region inference profile IDs.
+
+    Works around `langchain-aws` splitting multi-dot versioned IDs such as
+    `global.amazon.ergo-1.0` or `global.openai.gpt-6.1-sol` on `[-2]`.
+    """
+    cleaned = (model_id or "").strip().lower()
+    if not cleaned or cleaned.startswith("arn:"):
+        return None
+    parts = cleaned.split(".")
+    if len(parts) >= 2 and parts[0] in _BEDROCK_GEO_PREFIXES:
+        parts = parts[1:]
+    if parts and parts[0] in _BEDROCK_KNOWN_PROVIDERS:
+        return parts[0]
+    return None
 
 
 def normalize_provider(provider: str | None) -> str:
@@ -68,11 +99,26 @@ def build_chat_model(
         raise RuntimeError(f"Credentials for LLM provider '{norm}' are not configured.")
 
     if norm == "bedrock":
-        return ChatBedrock(
-            model_id=model_id,
-            region_name=settings.aws_region,
-            model_kwargs={"max_tokens": 4096},
-        )
+        bedrock_kwargs: dict[str, Any] = {
+            "model": model_id,
+            "region_name": settings.aws_region,
+            "max_tokens": 4096,
+        }
+        inferred_provider = _infer_bedrock_provider(model_id)
+        if inferred_provider:
+            bedrock_kwargs["provider"] = inferred_provider
+
+        # Amazon Ergo is a reasoning MoE model whose internal reasoning tokens count toward
+        # max_tokens; AWS recommends >= 8192 tokens with temperature=1.0 and top_p=0.99.
+        if "ergo" in model_id.lower():
+            bedrock_kwargs["max_tokens"] = 8192
+            bedrock_kwargs["temperature"] = 1.0
+            bedrock_kwargs["top_p"] = 0.99
+
+        if rate_limiter is not None:
+            bedrock_kwargs["rate_limiter"] = rate_limiter
+
+        return ChatBedrockConverse(**bedrock_kwargs)
 
     if norm == "gemini":
         kwargs: dict[str, Any] = {

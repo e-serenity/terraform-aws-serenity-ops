@@ -60,12 +60,12 @@ export const UpsellPage: React.FC<UpsellPageProps> = ({ module }) => {
       case 'serenity-cloudwatch':
         return {
           resources: t(
-            'Rôle IAM scopé serenity-agent-cw, règles EventBridge de synchronisation d’alarmes et enregistrement dans serenity-ops-hub.',
-            'Scoped serenity-agent-cw IAM role, EventBridge alarm sync rules and registration in serenity-ops-hub.'
+            'Règle EventBridge (CloudWatch Alarm State Change), Topic SNS, Lambda ARM64 de routage Slack/Hub + DLQ SQS, alarmes déclaratives et rôle IAM scopé serenity-agent-cw.',
+            'EventBridge rule (CloudWatch Alarm State Change), SNS Topic, ARM64 Slack/Hub router Lambda + SQS DLQ, declarative metric alarms and scoped serenity-agent-cw IAM role.'
           ),
           governance: t(
-            'Droits d’écriture strictement limités : création de nouvelles alarmes et modification uniquement sur aws:ResourceTag/ManagedBy = serenity-ops.',
-            'Strictly limited write scope: alarm creation and modifications restricted to aws:ResourceTag/ManagedBy = serenity-ops.'
+            'Droits d’écriture strictement limités : création/suppression d’alarmes sous approbation humaine uniquement sur aws:RequestTag & aws:ResourceTag ManagedBy=serenity-ops, avec Deny explicite sur les alarmes tierces.',
+            'Strictly limited write scope: human-approved alarm creation/deletion restricted to aws:RequestTag & aws:ResourceTag ManagedBy=serenity-ops, with explicit Deny on unmanaged alarms.'
           ),
         };
       default:
@@ -111,6 +111,19 @@ export const UpsellPage: React.FC<UpsellPageProps> = ({ module }) => {
   environment             = "prod"
   serenity_ops_table_name = module.serenity_core.dynamodb_hub_table_name
   enable_serenity_agent   = true
+}`
+    : module.id === 'serenity-cloudwatch'
+    ? `module "serenity_cloudwatch" {
+  source  = "${module.registrySource}"
+  version = "~> 0.1"
+
+  name_prefix                  = "serenity-prod"
+  environment                  = "prod"
+  serenity_ops_table_name      = module.serenity_core.dynamodb_hub_table_name
+  enable_serenity_agent        = true
+  enable_eventbridge_ingestion = true
+  slack_channel                = "#ops-alerts"
+  slack_secrets_arn            = module.serenity_bot.secrets_manager_secret_arn
 }`
     : `# ${t('Module en cours de développement (Roadmap)', 'Upcoming module (Roadmap)')}
 module "${module.id.replace('serenity-', 'serenity_')}" {

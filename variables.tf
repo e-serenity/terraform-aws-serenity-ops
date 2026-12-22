@@ -26,6 +26,12 @@ variable "enable_ses" {
   default     = false
 }
 
+variable "enable_cloudwatch" {
+  description = "Enable the Serenity-CloudWatch governance module (EventBridge alarm ingestion, SNS/Slack routing, DynamoDB Hub sync, declarative metric alarms, and tag-scoped serenity-agent-cw role)"
+  type        = bool
+  default     = false
+}
+
 variable "project_name" {
   description = "Project name and resource prefix (e.g., serenity-ops)"
   type        = string
@@ -235,9 +241,9 @@ variable "bot_initial_secrets" {
 }
 
 variable "bot_image" {
-  description = "Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.3)."
+  description = "Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.4)."
   type        = string
-  default     = "ghcr.io/e-serenity/serenity-bot:0.1.3"
+  default     = "ghcr.io/e-serenity/serenity-bot:0.1.4"
 }
 
 variable "bot_create_ecr_repository" {
@@ -470,21 +476,21 @@ variable "llm_primary_provider" {
 }
 
 variable "llm_primary_model" {
-  description = "Optional override for the primary LLM model ID. When empty (''), defaults to the CLAUDE_MODEL secret in AWS Secrets Manager ('global.anthropic.claude-sonnet-5-5' by default; can be set to regional inference profiles such as 'us.anthropic.claude-sonnet-5-5' to keep data within US/Canada regions or 'eu.anthropic.claude-sonnet-5-5' to keep data within EU regions)."
+  description = "Optional override for the primary LLM model ID. When empty (''), defaults to the CLAUDE_MODEL secret in AWS Secrets Manager ('global.amazon.ergo-1.0' by default — open-weights reasoning model on Bedrock; can be set to regional inference profiles such as 'us.amazon.ergo-1.0' / 'us.anthropic.claude-sonnet-5-5' for US/Canada or 'eu.anthropic.claude-sonnet-5-5' for strict EU data residency)."
   type        = string
   default     = ""
 }
 
 variable "llm_fallback_provider" {
-  description = "Optional fallback LLM provider invoked automatically when the primary provider is throttled or unavailable ('none', 'bedrock', 'openai', 'gemini', or 'anthropic'). Defaults to 'none' to prevent routing prompts outside your primary provider unless explicitly configured."
+  description = "Optional fallback LLM provider invoked automatically when the primary provider is throttled or unavailable ('bedrock', 'none', 'openai', 'gemini', or 'anthropic'). Defaults to 'bedrock' so both primary and fallback models stay strictly inside AWS Bedrock."
   type        = string
-  default     = "none"
+  default     = "bedrock"
 }
 
 variable "llm_fallback_model" {
-  description = "Optional fallback LLM model ID (e.g., 'global.openai.gpt-6.1-sol', 'eu.anthropic.claude-sonnet-5-5', or 'gemini-3.5-flash'). Defaults to '' when llm_fallback_provider = 'none'."
+  description = "Optional fallback LLM model ID (defaults to 'global.anthropic.claude-sonnet-5-5' on AWS Bedrock; can be set to regional profiles such as 'eu.anthropic.claude-sonnet-5-5', 'us.anthropic.claude-sonnet-5-5', or external models like 'global.openai.gpt-6.1-sol' / 'gemini-3.5-flash'). Ignored when llm_fallback_provider = 'none'."
   type        = string
-  default     = ""
+  default     = "global.anthropic.claude-sonnet-5-5"
 }
 
 variable "max_token_budget" {
@@ -587,6 +593,93 @@ variable "ses_enable_dedicated_ip_pool" {
   description = "Whether to provision an AWS SES v2 Managed Dedicated IP Pool when enable_ses = true (disabled by default to avoid monthly AWS dedicated IP charges; set to true when dedicated IPs are required)"
   type        = bool
   default     = false
+}
+
+# ------------------------------------------------------------------------------
+# Serenity-CloudWatch
+# ------------------------------------------------------------------------------
+
+variable "cw_name_prefix" {
+  description = "Prefix applied to all created Serenity-CloudWatch EventBridge, SNS, SQS, Lambda, and IAM resources (defaults to <project_name>-<environment>)"
+  type        = string
+  default     = ""
+}
+
+variable "cw_enable_agent" {
+  description = "Whether to provision the tag-scoped IAM role serenity-agent-cw when enable_cloudwatch = true"
+  type        = bool
+  default     = true
+}
+
+variable "cw_enable_eventbridge_ingestion" {
+  description = "Whether to provision an EventBridge rule capturing CloudWatch Alarm State Change events across the region when enable_cloudwatch = true"
+  type        = bool
+  default     = true
+}
+
+variable "cw_eventbridge_alarm_states" {
+  description = "List of CloudWatch alarm target states captured by EventBridge when enable_cloudwatch = true"
+  type        = list(string)
+  default     = ["ALARM", "OK"]
+}
+
+variable "cw_alarm_name_prefixes" {
+  description = "Optional list of CloudWatch alarm name prefixes captured by EventBridge (empty captures all alarms in the region)"
+  type        = list(string)
+  default     = []
+}
+
+variable "cw_exclude_alarm_name_prefixes" {
+  description = "Optional list of CloudWatch alarm name prefixes excluded from Slack forwarding while still synchronizing state to DynamoDB Hub"
+  type        = list(string)
+  default     = []
+}
+
+variable "cw_create_sns_topic" {
+  description = "Whether to create a dedicated SNS topic receiving CloudWatch alarm notifications when enable_cloudwatch = true"
+  type        = bool
+  default     = true
+}
+
+variable "cw_existing_sns_topic_arn" {
+  description = "Optional ARN of an existing SNS topic to use when cw_create_sns_topic = false"
+  type        = string
+  default     = ""
+}
+
+variable "cw_slack_channel" {
+  description = "Optional Slack channel ID or name (e.g., '#ops-alerts') where CloudWatch alarm transitions are forwarded for automated Serenity-Bot RCA"
+  type        = string
+  default     = ""
+}
+
+variable "cw_slack_secrets_arn" {
+  description = "Optional AWS Secrets Manager secret ARN containing SLACK_BOT_TOKEN for CloudWatch alarm notifications (automatically reuses Serenity-Bot's secret ARN when empty and enable_bot = true)"
+  type        = string
+  default     = ""
+}
+
+variable "cw_metric_alarms" {
+  description = "Optional map of declarative CloudWatch metric alarms provisioned by Terraform and tagged ManagedBy=serenity-ops when enable_cloudwatch = true"
+  type = map(object({
+    metric_name          = string
+    namespace            = string
+    threshold            = number
+    comparison_operator  = optional(string, "GreaterThanOrEqualToThreshold")
+    evaluation_periods   = optional(number, 2)
+    datapoints_to_alarm  = optional(number, null)
+    period               = optional(number, 60)
+    statistic            = optional(string, "Average")
+    extended_statistic   = optional(string, null)
+    treat_missing_data   = optional(string, "missing")
+    alarm_description    = optional(string, "")
+    dimensions           = optional(map(string), {})
+    actions_enabled      = optional(bool, true)
+    send_ok_notification = optional(bool, true)
+    alarm_actions        = optional(list(string), null)
+    ok_actions           = optional(list(string), null)
+  }))
+  default = {}
 }
 
 # ------------------------------------------------------------------------------

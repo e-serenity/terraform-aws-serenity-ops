@@ -24,7 +24,7 @@
 ### 4. 3-Layer AI IAM Governance & Human-in-the-Loop
 1. **Mode 1: Autonomous Observability Read (`READ AUTO`):** By default, the base `serenity-bot` task role is scoped to a least-privilege observability IAM policy (`cloudwatch:Describe*/GetMetric*`, `logs:FilterLogEvents/Get*/Describe*`, `ecs:Describe*/List*`, `rds:Describe*`, `cloudtrail:LookupEvents`, `dynamodb:DescribeTable/ListTables`, `lambda:GetFunctionConfiguration/ListFunctions`). It cannot read application payloads (`s3:GetObject`, `dynamodb:GetItem/Scan` on application tables, `secretsmanager:GetSecretValue`, or Lambda code bundles) unless explicitly opted in via `enable_aws_readonly_access` or `additional_task_iam_policies`.
 2. **Mode 2: Mandatory Human Approval (`WRITE ON APPROVAL`):** Any write operation proposed by the AI generates a `PENDING` approval card in both Slack and the Web Console. No mutation runs until an operator clicks **Approve**.
-3. **Mode 3: Tag-Scoped Domain Sub-Agents (`sts:AssumeRole`):** Write permissions are isolated in dedicated per-module IAM roles (`serenity-agent-cw`, `serenity-agent-ses`). Destructive or mutating actions on existing resources are restricted by AWS IAM policy conditions requiring the tag `ManagedBy = serenity-ops`:
+3. **Mode 3: Tag-Scoped Domain Sub-Agents (`sts:AssumeRole`):** Write permissions are isolated in dedicated per-module IAM roles (`serenity-agent-cw`, `serenity-agent-ses`). Alarm creation requires `aws:RequestTag/ManagedBy = "serenity-ops"` (with an explicit `Deny` preventing `PutMetricAlarm` from overwriting existing alarms carrying another `ManagedBy` tag), and destructive actions (`cloudwatch:DeleteAlarms`) strictly require `aws:ResourceTag/ManagedBy = "serenity-ops"`:
    ```json
    "Condition": {
      "StringEquals": {
@@ -39,6 +39,6 @@ If you discover a security vulnerability in **Serenity-Ops** or any of its modul
 
 1. **Do not open a public GitHub issue.**
 2. Report the issue privately via **[https://e-serenity.fr](https://e-serenity.fr)** or by emailing `contact@e-serenity.fr`.
-3. Include a description of the issue, reproduction steps, and the affected module (`serenity-core`, `serenity-bot`, or `serenity-ses`).
+3. Include a description of the issue, reproduction steps, and the affected module (`serenity-core`, `serenity-bot`, `serenity-cloudwatch`, or `serenity-ses`).
 
 We acknowledge security reports within 48 hours and provide a remediation plan or patch within 7 days.

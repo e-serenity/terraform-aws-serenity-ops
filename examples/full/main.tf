@@ -19,7 +19,7 @@ locals {
 }
 
 ################################################################################
-# Serenity-Ops Full Suite (Core Hub + Web Console + Bot + SES)
+# Serenity-Ops Full Suite (Core Hub + Web Console + Bot + CloudWatch + SES)
 ################################################################################
 
 module "serenity_ops" {
@@ -68,6 +68,24 @@ module "serenity_ops" {
     ]
     runbooks = {
       "HighLatency" = "https://wiki.example.com/runbooks/high-latency"
+    }
+  }
+
+  # Serenity-CloudWatch Module
+  enable_cloudwatch               = true
+  cw_enable_agent                 = true
+  cw_enable_eventbridge_ingestion = true
+  # cw_slack_channel              = "#ops-alerts"
+  cw_metric_alarms = {
+    "preprod-order-api-high-cpu" = {
+      metric_name       = "CPUUtilization"
+      namespace         = "AWS/ECS"
+      threshold         = 85
+      alarm_description = "High CPU utilization on order-api ECS service"
+      dimensions = {
+        ClusterName = "preprod-cluster"
+        ServiceName = "order-api"
+      }
     }
   }
 

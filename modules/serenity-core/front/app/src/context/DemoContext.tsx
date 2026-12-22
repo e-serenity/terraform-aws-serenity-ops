@@ -37,7 +37,7 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-core',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-core',
-    version: '0.1.3',
+    version: '0.1.4',
     isAvailable: true,
     isCore: true,
     category: 'core',
@@ -49,14 +49,14 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
     title: 'Serenity Bot',
     description:
       lang === 'fr'
-        ? 'Bot IA autonome (AWS Bedrock Claude & fallback optionnel + Slack Socket Mode) déployable seul ou couplé à Serenity-Ops. Corrèle AWS et vos intégrations Terraform (GitLab, GitHub, Datadog, Grafana, MCP...).'
-        : 'Autonomous AI Bot (AWS Bedrock Claude & optional fallback + Slack Socket Mode) deployable standalone or coupled with Serenity-Ops. Correlates AWS with your Terraform integrations (GitLab, GitHub, Datadog, Grafana, MCP...).',
+        ? 'Bot IA autonome (AWS Bedrock Amazon Ergo + fallback Claude Sonnet + Slack Socket Mode) déployable seul ou couplé à Serenity-Ops. Corrèle AWS et vos intégrations Terraform (GitLab, GitHub, Datadog, Grafana, MCP...).'
+        : 'Autonomous AI Bot (AWS Bedrock Amazon Ergo + Claude Sonnet fallback + Slack Socket Mode) deployable standalone or coupled with Serenity-Ops. Correlates AWS with your Terraform integrations (GitLab, GitHub, Datadog, Grafana, MCP...).',
     registrySource: 'e-serenity/serenity-ops/aws//modules/serenity-bot',
     registryUrl:
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-bot',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-bot',
-    version: '0.1.3',
+    version: '0.1.4',
     isAvailable: true,
     category: 'aiops',
     icon: 'Bot',
@@ -70,14 +70,15 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
         : 'CloudWatch Alarm Management',
     description:
       lang === 'fr'
-        ? 'Centralisation de l’alerting CloudWatch (EventBridge/SNS) et création d’alarmes via le sous-agent scopé serenity-agent-cw (aperçu interactif, module Terraform à venir).'
-        : 'Centralized CloudWatch alerting (EventBridge/SNS) and alarm creation via the scoped serenity-agent-cw sub-agent (interactive preview, Terraform module coming soon).',
+        ? 'Centralisation de l’alerting CloudWatch (EventBridge/SNS/Slack), synchronisation Hub temps réel et création/suppression d’alarmes via le sous-agent scopé serenity-agent-cw.'
+        : 'Centralized CloudWatch alerting (EventBridge/SNS/Slack), real-time Hub sync, and alarm creation/deletion via the tag-scoped serenity-agent-cw sub-agent.',
     registrySource: 'e-serenity/serenity-ops/aws//modules/serenity-cloudwatch',
     registryUrl:
-      'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest',
-    githubUrl: 'https://github.com/e-serenity/terraform-aws-serenity-ops',
-    version: 'roadmap',
-    isAvailable: false,
+      'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-cloudwatch',
+    githubUrl:
+      'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-cloudwatch',
+    version: '0.1.4',
+    isAvailable: true,
     category: 'aiops',
     icon: 'Activity',
   },
@@ -97,7 +98,7 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-ses',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-ses',
-    version: '0.1.3',
+    version: '0.1.4',
     isAvailable: true,
     category: 'secops',
     icon: 'Mail',
@@ -165,8 +166,8 @@ export const getAgentsList = (lang: Language): AgentInfo[] => [
     name: 'serenity-agent-cw',
     role:
       lang === 'fr'
-        ? 'Sous-Agent CloudWatch (câblé côté Python, module Terraform à venir) : Création d’alarmes tagguées ManagedBy=serenity-ops'
-        : 'CloudWatch Sub-Agent (wired in Python, Terraform module coming soon): Creates alarms tagged ManagedBy=serenity-ops',
+        ? 'Sous-Agent CloudWatch : Création et suppression d’alarmes tagguées ManagedBy=serenity-ops sous validation humaine'
+        : 'CloudWatch Sub-Agent: Creates and deletes alarms tagged ManagedBy=serenity-ops under human approval',
     privilege: 'SCOPED WRITE (ON APPROVAL)',
     targetModule: 'serenity-cloudwatch',
     tools: [
@@ -178,7 +179,7 @@ export const getAgentsList = (lang: Language): AgentInfo[] => [
       lang === 'fr'
         ? 'Droit d’écriture très limité : uniquement les alarmes CloudWatch tagguées ManagedBy=serenity-ops'
         : 'Strictly limited write scope: only CloudWatch alarms tagged ManagedBy=serenity-ops',
-    status: 'STANDBY',
+    status: 'ACTIVE',
   },
   {
     name: 'serenity-agent-ses',

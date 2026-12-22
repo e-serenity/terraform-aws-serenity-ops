@@ -437,3 +437,87 @@ def test_cognito_uuid_username_falls_back_to_email_for_display_name(monkeypatch,
     user = json.loads(resp["body"])["currentUser"]
     assert user["identity"] == "ops@e-serenity.fr"
     assert user["name"] == "ops@e-serenity.fr"
+
+
+def test_cloudwatch_hub_alarm_merge_and_subagent_actions(monkeypatch, rsa_keypair):
+    _configure_auth(monkeypatch, rsa_keypair, mode="none")
+    _mock_dynamodb_and_cw(
+        monkeypatch,
+        items_by_pk={
+            "SERENITY#MODULES": [
+                {
+                    "PK": "SERENITY#MODULES",
+                    "SK": "MOD#serenity-cloudwatch",
+                    "name": "serenity-cloudwatch",
+                    "status": "ACTIVE",
+                    "agent_role_arn": "arn:aws:iam::123456789012:role/serenity-agent-cw",
+                }
+            ],
+            "MOD#serenity-cw": [
+                {
+                    "PK": "MOD#serenity-cw",
+                    "SK": "ALARM#hub-synced-alarm",
+                    "name": "hub-synced-alarm",
+                    "namespace": "AWS/ECS",
+                    "metric": "CPUUtilization",
+                    "threshold": ">= 85",
+                    "state": "ALARM",
+                    "updated_at": "2026-12-07T12:00:00",
+                }
+            ],
+            "SERENITY#OPS": [
+                {
+                    "PK": "SERENITY#OPS",
+                    "SK": "INCIDENT#cw-del-1",
+                    "id": "inc-cw-del-1",
+                    "proposed_action": {
+                        "agent": "serenity-agent-cw",
+                        "action": "delete_alarms",
+                        "target": "hub-synced-alarm",
+                        "status": "PENDING_APPROVAL",
+                    },
+                }
+            ],
+            "SERENITY#PENDING_ACTIONS": [
+                {
+                    "PK": "SERENITY#PENDING_ACTIONS",
+                    "SK": "ACT#cw-del-1",
+                    "action_id": "cw-del-1",
+                    "incident_id": "inc-cw-del-1",
+                    "agent": "serenity-agent-cw",
+                    "action": "delete_alarms",
+                    "target": "hub-synced-alarm",
+                    "action_params": {"alarm_name": "hub-synced-alarm"},
+                    "role_arn": "arn:aws:iam::123456789012:role/serenity-agent-cw",
+                }
+            ],
+        },
+    )
+
+    state_resp = api.handler(_make_event("/api/state"), None)
+    assert state_resp["statusCode"] == 200
+    state_body = json.loads(state_resp["body"])
+    assert "serenity-cloudwatch" in state_body["installedModules"]
+    assert any(a["name"] == "hub-synced-alarm" and a["state"] == "ALARM" for a in state_body["cloudWatchAlarms"])
+
+    mock_sts = MagicMock()
+    mock_sts.assume_role.return_value = {
+        "Credentials": {
+            "AccessKeyId": "ASIAEXAMPLE",
+            "SecretAccessKey": "secret",
+            "SessionToken": "token",
+        }
+    }
+    monkeypatch.setattr(api, "sts_client", mock_sts)
+
+    mock_cw = MagicMock()
+    mock_session = MagicMock()
+    mock_session.client.return_value = mock_cw
+    monkeypatch.setattr(api.boto3, "Session", MagicMock(return_value=mock_session))
+
+    approve_resp = api.handler(
+        _make_event("/api/actions/approve", method="POST", body={"incidentId": "inc-cw-del-1"}),
+        None,
+    )
+    assert approve_resp["statusCode"] == 200
+    mock_cw.delete_alarms.assert_called_once_with(AlarmNames=["hub-synced-alarm"])

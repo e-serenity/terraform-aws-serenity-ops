@@ -37,3 +37,13 @@ output "bot_ecr_repository_url" {
   description = "Bot ECR Repository URL (when enable_bot = true)"
   value       = module.serenity_ops.bot_ecr_repository_url
 }
+
+output "cw_agent_role_arn" {
+  description = "Scoped serenity-agent-cw IAM Role ARN (when enable_cloudwatch = true)"
+  value       = module.serenity_ops.cw_agent_role_arn
+}
+
+output "cw_sns_topic_arn" {
+  description = "SNS Topic ARN receiving CloudWatch alarm notifications (when enable_cloudwatch = true)"
+  value       = module.serenity_ops.cw_sns_topic_arn
+}
