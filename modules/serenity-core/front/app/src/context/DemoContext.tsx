@@ -11,6 +11,8 @@ import {
   AgentInfo,
   AuthConfig,
   AuthUser,
+  SecOpsCVE,
+  SecOpsHistoryPoint,
 } from '../types';
 import {
   StoredAuthSession,
@@ -37,7 +39,7 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-core',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-core',
-    version: '0.1.4',
+    version: '0.1.5',
     isAvailable: true,
     isCore: true,
     category: 'core',
@@ -56,7 +58,7 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-bot',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-bot',
-    version: '0.1.4',
+    version: '0.1.5',
     isAvailable: true,
     category: 'aiops',
     icon: 'Bot',
@@ -77,10 +79,28 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-cloudwatch',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-cloudwatch',
-    version: '0.1.4',
+    version: '0.1.5',
     isAvailable: true,
     category: 'aiops',
     icon: 'Activity',
+  },
+  {
+    id: 'serenity-secops',
+    name: 'serenity-secops',
+    title: lang === 'fr' ? 'SecOps & Suivi CVE' : 'SecOps & CVE Tracking',
+    description:
+      lang === 'fr'
+        ? 'Sous-agent autonome serenity-agent-secops recevant les alertes CVE Slack, vérifiant leur faisabilité et maintenant une table DynamoDB dédiée avec vue par service et historique.'
+        : 'Autonomous serenity-agent-secops sub-agent verifying Slack CVE alerts, assessing patch feasibility, and maintaining a dedicated DynamoDB table with per-service and historical graphs.',
+    registrySource: 'e-serenity/serenity-ops/aws//modules/serenity-secops',
+    registryUrl:
+      'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-secops',
+    githubUrl:
+      'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-secops',
+    version: '0.1.5',
+    isAvailable: true,
+    category: 'secops',
+    icon: 'ShieldAlert',
   },
   {
     id: 'serenity-ses',
@@ -98,7 +118,7 @@ export const getModuleCatalog = (lang: Language): ModuleInfo[] => [
       'https://registry.terraform.io/modules/e-serenity/serenity-ops/aws/latest/submodules/serenity-ses',
     githubUrl:
       'https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/modules/serenity-ses',
-    version: '0.1.4',
+    version: '0.1.5',
     isAvailable: true,
     category: 'secops',
     icon: 'Mail',
@@ -182,6 +202,25 @@ export const getAgentsList = (lang: Language): AgentInfo[] => [
     status: 'ACTIVE',
   },
   {
+    name: 'serenity-agent-secops',
+    role:
+      lang === 'fr'
+        ? 'Sous-Agent SecOps (CVE) : Reçoit les alertes CVE Slack déléguées par le bot, vérifie la CVE (OSV.dev + repos/contexte) et met à jour de façon autonome la table DynamoDB dédiée'
+        : 'SecOps (CVE) Sub-Agent: Receives Slack CVE alerts delegated by the bot, verifies CVEs (OSV.dev + repos/context), and autonomously updates the dedicated CVE DynamoDB table',
+    privilege: 'SCOPED WRITE (AUTONOMOUS)',
+    targetModule: 'serenity-secops',
+    tools: [
+      'secops_verify_cve_osv (OSV.dev Read-Only)',
+      'dynamodb:GetItem / Query / Scan (CVE table only)',
+      'dynamodb:PutItem / UpdateItem (CVE & History snapshots)',
+    ],
+    writeScope:
+      lang === 'fr'
+        ? 'Écriture autonome strictement bornée à la table DynamoDB dédiée serenity-secops-cves (zéro accès infrastructure)'
+        : 'Autonomous writes strictly bounded to the dedicated serenity-secops-cves DynamoDB table (zero infrastructure access)',
+    status: 'ACTIVE',
+  },
+  {
     name: 'serenity-agent-ses',
     role:
       lang === 'fr'
@@ -234,6 +273,8 @@ interface DemoContextType {
   sesSummary: SESStateSummary;
   emailEvents: EmailEvent[];
   cloudWatchAlarms: CloudWatchAlarm[];
+  secopsCves: SecOpsCVE[];
+  secopsHistory: SecOpsHistoryPoint[];
   incidents: IncidentReport[];
   chatMessages: BotChatMessage[];
   sendChatMessage: (text: string) => void;
@@ -244,7 +285,13 @@ interface DemoContextType {
 
 const DemoContext = createContext<DemoContextType | null>(null);
 
-const DEFAULT_DEMO_MODULES = ['serenity-core', 'serenity-bot', 'serenity-ses'];
+const DEFAULT_DEMO_MODULES = [
+  'serenity-core',
+  'serenity-bot',
+  'serenity-cloudwatch',
+  'serenity-secops',
+  'serenity-ses',
+];
 
 export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<Language>(() => {
@@ -295,6 +342,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [liveSesSummary, setLiveSesSummary] = useState<SESStateSummary | null>(null);
   const [liveEmailEvents, setLiveEmailEvents] = useState<EmailEvent[]>([]);
   const [liveCwAlarms, setLiveCwAlarms] = useState<CloudWatchAlarm[]>([]);
+  const [liveSecOpsCves, setLiveSecOpsCves] = useState<SecOpsCVE[]>([]);
+  const [liveSecOpsHistory, setLiveSecOpsHistory] = useState<SecOpsHistoryPoint[]>([]);
   const [liveIncidents, setLiveIncidents] = useState<IncidentReport[]>([]);
   const [liveChatMessages, setLiveChatMessages] = useState<BotChatMessage[]>([]);
 
@@ -377,6 +426,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (data.sesSummary) setLiveSesSummary(data.sesSummary);
         if (Array.isArray(data.emailEvents)) setLiveEmailEvents(data.emailEvents);
         if (Array.isArray(data.cloudWatchAlarms)) setLiveCwAlarms(data.cloudWatchAlarms);
+        if (Array.isArray(data.secopsCves)) setLiveSecOpsCves(data.secopsCves);
+        if (Array.isArray(data.secopsHistory)) setLiveSecOpsHistory(data.secopsHistory);
         if (Array.isArray(data.incidents)) setLiveIncidents(data.incidents);
         if (Array.isArray(data.chatMessages)) setLiveChatMessages(data.chatMessages);
         if (data.currentUser) setCurrentUser(data.currentUser as AuthUser);
@@ -761,6 +812,286 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const chatMessages: BotChatMessage[] = [...defaultChatMessages, ...customChatMessages];
 
+  const demoSecOpsCves: SecOpsCVE[] = [
+    {
+      id: 'app-checkout#CVE-2026-4102',
+      cveId: 'CVE-2026-4102',
+      service: 'App Checkout',
+      serviceType: 'app',
+      severity: 'CRITICAL',
+      status: 'IN_PROGRESS',
+      feasible: true,
+      feasibilityReason: t(
+        'Correctif disponible en v4.21.2 sans breaking change dans package.json.',
+        'Drop-in patch available in v4.21.2 with no breaking changes in package.json.'
+      ),
+      packageName: 'express-jwt',
+      installedVersion: '4.18.0',
+      fixedVersion: '4.21.2',
+      ticketUrls: [
+        'https://jira.example.com/browse/SEC-104',
+        'https://github.com/e-serenity/checkout-app/pull/219',
+      ],
+      source: 'slack',
+      verificationSummary: t(
+        'Vérifiée via OSV.dev (CVSS 9.4) et confirmée dans package-lock.json du dépôt checkout-app. PR de montée de version ouverte.',
+        'Verified via OSV.dev (CVSS 9.4) and confirmed in checkout-app package-lock.json. Upgrade PR is open.'
+      ),
+      firstSeen: '2026-12-18T09:12:00',
+      updatedAt: '2026-12-22T09:40:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'app-checkout#CVE-2026-3891',
+      cveId: 'CVE-2026-3891',
+      service: 'App Checkout',
+      serviceType: 'app',
+      severity: 'HIGH',
+      status: 'OPEN',
+      feasible: true,
+      feasibilityReason: t(
+        'Bump mineur axios 1.6.7 -> 1.7.9 validé.',
+        'Minor bump axios 1.6.7 -> 1.7.9 validated.'
+      ),
+      packageName: 'axios',
+      installedVersion: '1.6.7',
+      fixedVersion: '1.7.9',
+      ticketUrls: ['https://jira.example.com/browse/SEC-109'],
+      source: 'slack',
+      verificationSummary: t(
+        'SSRF sur redirection HTTP confirmé par OSV.dev. Dépendance directe présente dans App Checkout.',
+        'HTTP redirect SSRF confirmed via OSV.dev. Direct dependency present in App Checkout.'
+      ),
+      firstSeen: '2026-12-20T14:22:00',
+      updatedAt: '2026-12-21T18:10:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'app-checkout#CVE-2026-2990',
+      cveId: 'CVE-2026-2990',
+      service: 'App Checkout',
+      serviceType: 'app',
+      severity: 'MEDIUM',
+      status: 'MITIGATED',
+      feasible: false,
+      feasibilityReason: t(
+        'Aucun correctif upstream publié pour le SDK paiement legacy (WAF rule appliquée).',
+        'No upstream fix released yet for legacy payment SDK (WAF rule applied).'
+      ),
+      packageName: 'legacy-psp-sdk',
+      installedVersion: '2.1.4',
+      fixedVersion: '',
+      ticketUrls: ['https://jira.example.com/browse/SEC-98'],
+      source: 'slack',
+      verificationSummary: t(
+        'Confirmée sur OSV.dev sans version corrigée disponible. Mitigée en bordure par règle WAF.',
+        'Confirmed on OSV.dev with no fixed version available. Mitigated at edge via WAF rule.'
+      ),
+      negativeFindings: [
+        t(
+          'Aucune version corrigée publiée par l’éditeur à date.',
+          'No patched upstream release published by vendor yet.'
+        ),
+      ],
+      firstSeen: '2026-12-12T11:05:00',
+      updatedAt: '2026-12-20T16:30:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'infra-ecs-prod#CVE-2026-4410',
+      cveId: 'CVE-2026-4410',
+      service: 'Infra ECS Prod',
+      serviceType: 'infra',
+      severity: 'CRITICAL',
+      status: 'OPEN',
+      feasible: false,
+      feasibilityReason: t(
+        'Requiert reconstruction AMI Bottlerocket / image de base OpenSSL 3.2 (fenêtre de maintenance requise).',
+        'Requires Bottlerocket AMI / OpenSSL 3.2 base image rebuild (scheduled maintenance window required).'
+      ),
+      packageName: 'openssl',
+      installedVersion: '3.0.13',
+      fixedVersion: '3.0.16',
+      ticketUrls: ['https://jira.example.com/browse/INFRA-312'],
+      source: 'slack',
+      verificationSummary: t(
+        'Détectée par Trivy sur les tâches ECS Graviton (debian:bookworm-slim). Fix disponible mais bloqué jusqu’à la fenêtre infra.',
+        'Detected by Trivy on ECS Graviton tasks (debian:bookworm-slim). Fix exists but blocked until next infra maintenance window.'
+      ),
+      firstSeen: '2026-12-21T08:15:00',
+      updatedAt: '2026-12-22T08:20:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'infra-ecs-prod#CVE-2026-3702',
+      cveId: 'CVE-2026-3702',
+      service: 'Infra ECS Prod',
+      serviceType: 'infra',
+      severity: 'HIGH',
+      status: 'OPEN',
+      feasible: true,
+      feasibilityReason: t(
+        'Mise à jour directe de l’image fluent-bit sidecar vers 3.2.4.',
+        'Direct sidecar image upgrade of fluent-bit to 3.2.4.'
+      ),
+      packageName: 'fluent-bit',
+      installedVersion: '3.1.8',
+      fixedVersion: '3.2.4',
+      ticketUrls: ['https://gitlab.example.com/infra/ecs-platform/-/issues/84'],
+      source: 'slack',
+      verificationSummary: t(
+        'Confirmée sur OSV.dev et dans la task definition ECS active.',
+        'Confirmed via OSV.dev and active ECS task definition.'
+      ),
+      firstSeen: '2026-12-19T13:00:00',
+      updatedAt: '2026-12-21T10:15:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'infra-ecs-prod#CVE-2026-1955',
+      cveId: 'CVE-2026-1955',
+      service: 'Infra ECS Prod',
+      serviceType: 'infra',
+      severity: 'LOW',
+      status: 'OPEN',
+      feasible: true,
+      feasibilityReason: t(
+        'Sera embarquée au prochain rebuild hebdomadaire d’image.',
+        'Will be picked up on next weekly base image rebuild.'
+      ),
+      packageName: 'curl',
+      installedVersion: '8.5.0',
+      fixedVersion: '8.11.1',
+      ticketUrls: [],
+      source: 'slack',
+      verificationSummary: t(
+        'Faible impact en conteneur privé sans exposition directe.',
+        'Low impact inside private ECS task with no inbound exposure.'
+      ),
+      firstSeen: '2026-12-15T07:45:00',
+      updatedAt: '2026-12-19T09:00:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'app-billing-api#CVE-2026-4018',
+      cveId: 'CVE-2026-4018',
+      service: 'App Billing API',
+      serviceType: 'app',
+      severity: 'HIGH',
+      status: 'IN_PROGRESS',
+      feasible: true,
+      feasibilityReason: t(
+        'Correctif cryptography 44.0.1 disponible sur PyPI.',
+        'Patched cryptography 44.0.1 available on PyPI.'
+      ),
+      packageName: 'cryptography',
+      installedVersion: '42.0.5',
+      fixedVersion: '44.0.1',
+      ticketUrls: ['https://jira.example.com/browse/SEC-112'],
+      source: 'slack',
+      verificationSummary: t(
+        'Présence confirmée dans pyproject.toml et uv.lock de billing-api.',
+        'Confirmed in billing-api pyproject.toml and uv.lock.'
+      ),
+      firstSeen: '2026-12-20T10:00:00',
+      updatedAt: '2026-12-22T07:50:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'app-billing-api#CVE-2026-2204',
+      cveId: 'CVE-2026-2204',
+      service: 'App Billing API',
+      serviceType: 'app',
+      severity: 'MEDIUM',
+      status: 'OPEN',
+      feasible: false,
+      feasibilityReason: t(
+        'Dépendance transitive bloquée par la version majeure Pydantic v1 du module legacy.',
+        'Transitive dependency pinned by legacy Pydantic v1 major version.'
+      ),
+      packageName: 'starlette',
+      installedVersion: '0.36.3',
+      fixedVersion: '0.41.0',
+      ticketUrls: [],
+      source: 'slack',
+      verificationSummary: t(
+        'Confirmée via OSV.dev ; migration majeure nécessaire avant mise à jour.',
+        'Confirmed via OSV.dev; major migration required before upgrade.'
+      ),
+      firstSeen: '2026-12-16T15:30:00',
+      updatedAt: '2026-12-20T11:12:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'app-billing-api#CVE-2026-1820',
+      cveId: 'CVE-2026-1820',
+      service: 'App Billing API',
+      serviceType: 'app',
+      severity: 'HIGH',
+      status: 'CLOSED',
+      feasible: true,
+      feasibilityReason: t(
+        'Corrigée et déployée en production (urllib3 2.3.0).',
+        'Patched and deployed to production (urllib3 2.3.0).'
+      ),
+      packageName: 'urllib3',
+      installedVersion: '2.2.1',
+      fixedVersion: '2.3.0',
+      ticketUrls: ['https://jira.example.com/browse/SEC-91'],
+      source: 'slack',
+      verificationSummary: t(
+        'Clôturée automatiquement après confirmation du nouveau scan Trivy sur le déploiement prod.',
+        'Closed after confirming clean Trivy scan on production deployment.'
+      ),
+      firstSeen: '2026-12-10T09:00:00',
+      updatedAt: '2026-12-21T16:40:00',
+      closedAt: '2026-12-21T16:40:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+    {
+      id: 'platform-auth-gateway#CVE-2026-3310',
+      cveId: 'CVE-2026-3310',
+      service: 'Platform Auth Gateway',
+      serviceType: 'platform',
+      severity: 'MEDIUM',
+      status: 'NOT_APPLICABLE',
+      feasible: false,
+      feasibilityReason: t(
+        'Module HTTP/3 vulnérable désactivé sur notre configuration Envoy.',
+        'Vulnerable HTTP/3 module is disabled in our Envoy configuration.'
+      ),
+      packageName: 'envoy',
+      installedVersion: '1.31.2',
+      fixedVersion: '1.32.1',
+      ticketUrls: ['https://jira.example.com/browse/SEC-103'],
+      source: 'slack',
+      verificationSummary: t(
+        'Vérification du dépôt auth-gateway : listener QUIC/HTTP3 absent, vulnérabilité non exploitable.',
+        'Inspected auth-gateway repository: QUIC/HTTP3 listener is absent, vulnerability not exploitable.'
+      ),
+      firstSeen: '2026-12-18T11:20:00',
+      updatedAt: '2026-12-19T14:05:00',
+      updatedBy: 'serenity-agent-secops',
+    },
+  ];
+
+  const demoSecOpsHistory: SecOpsHistoryPoint[] = [
+    { date: '2026-12-09', total: 11, new: 2, closed: 1 },
+    { date: '2026-12-10', total: 12, new: 2, closed: 1 },
+    { date: '2026-12-11', total: 11, new: 0, closed: 1 },
+    { date: '2026-12-12', total: 13, new: 3, closed: 1 },
+    { date: '2026-12-13', total: 12, new: 0, closed: 1 },
+    { date: '2026-12-14', total: 11, new: 1, closed: 2 },
+    { date: '2026-12-15', total: 12, new: 2, closed: 1 },
+    { date: '2026-12-16', total: 13, new: 2, closed: 1 },
+    { date: '2026-12-17', total: 11, new: 0, closed: 2 },
+    { date: '2026-12-18', total: 12, new: 2, closed: 1 },
+    { date: '2026-12-19', total: 10, new: 1, closed: 3 },
+    { date: '2026-12-20', total: 11, new: 2, closed: 1 },
+    { date: '2026-12-21', total: 9, new: 1, closed: 3 },
+    { date: '2026-12-22', total: 8, new: 1, closed: 2 },
+  ];
+
   const sendChatMessage = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -1007,6 +1338,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         sesSummary: isLiveMode && liveSesSummary ? liveSesSummary : sesSummary,
         emailEvents: isLiveMode ? liveEmailEvents : emailEvents,
         cloudWatchAlarms: isLiveMode ? liveCwAlarms : cloudWatchAlarms,
+        secopsCves: isLiveMode ? liveSecOpsCves : demoSecOpsCves,
+        secopsHistory: isLiveMode ? liveSecOpsHistory : demoSecOpsHistory,
         incidents: isLiveMode ? [...customIncidents, ...liveIncidents] : incidents,
         chatMessages: isLiveMode ? [...liveChatMessages, ...customChatMessages] : chatMessages,
         sendChatMessage,

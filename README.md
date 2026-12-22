@@ -53,7 +53,7 @@ Operating production workloads on AWS often comes down to difficult trade-offs b
 | **Data Sovereignty** | Third-party cloud (Cross-Account IAM) | Self-hosted (BYO LLM API / Bedrock) | Your AWS account | **Your AWS Account** (AWS Bedrock + Slack) |
 | **External Git & APM Context** | Vendor connectors | Broad plugin ecosystem (Prometheus, K8s...) | AWS-only (limited external Git/APM) | **Native GitLab, GitHub, Datadog, Grafana + Terraform `application_context` map** |
 | **AI Write Model** | Risky broad IAM roles | Read-only by design (or RBAC / Git PRs) | Read-only + Runbook links | **Human-in-the-Loop (`Approve`/`Reject`) + `sts:AssumeRole` Tag Boundary (`ManagedBy=serenity-ops`)** |
-| **Web Console & Modularity** | Monolithic SaaS UI | CLI / Slack / Robusta SaaS UI | AWS Console | **Self-Hosted CloudFront Web Console + Composable Modules** (`core`, `bot`, `cloudwatch`, `ses`) |
+| **Web Console & Modularity** | Monolithic SaaS UI | CLI / Slack / Robusta SaaS UI | AWS Console | **Self-Hosted CloudFront Web Console + Composable Modules** (`core`, `bot`, `cloudwatch`, `secops`, `ses`) |
 | **Network Surface** | Public inbound webhooks | In-cluster / outbound | AWS internal | **Zero Inbound Ports** (Slack Socket Mode + CloudFront OAC + Edge IP Filter + Cognito/OIDC Auth) |
 | **Infrastructure Cost** | Per-GB / per-seat SaaS billing | K8s cluster compute + LLM tokens | Included / usage-based | **Core Hub: $0/hr idle** · **Bot: ~$4/mo on existing ECS** (or ~$35–$40/mo with dedicated NAT/Endpoints) + Bedrock tokens |
 
@@ -80,6 +80,7 @@ module "serenity_ops" {
   enable_core       = true  # DynamoDB Hub + CloudFront Web Console ($0/hr idle)
   enable_bot        = true  # Slack Socket Mode + AWS Bedrock RCA orchestrator
   enable_cloudwatch = true  # EventBridge alarm ingestion + Slack/Hub router + serenity-agent-cw
+  enable_secops     = true  # Dedicated CVE DynamoDB table + autonomous serenity-agent-secops
   enable_ses        = false # AWS SES v2 reputation & bounce/complaint pipeline
 
   dashboard_allowed_ips = ["203.0.113.10/32"] # Fail-closed by default ([] returns 403)
@@ -122,7 +123,7 @@ Or deploy any module standalone via submodule syntax (`source = "e-serenity/sere
 Runnable reference configurations are included under [`examples/`](https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/examples):
 
 - **[`examples/bot`](https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/examples/bot)** — Standalone `serenity-bot` deployment (Slack Socket Mode + AWS Bedrock RCA + self-contained VPC/ECS).
-- **[`examples/full`](https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/examples/full)** — Complete suite via the root module (`serenity-core` Hub & CloudFront Web Console + `serenity-bot` + `serenity-cloudwatch` + `serenity-ses`).
+- **[`examples/full`](https://github.com/e-serenity/terraform-aws-serenity-ops/tree/main/examples/full)** — Complete suite via the root module (`serenity-core` Hub & CloudFront Web Console + `serenity-bot` + `serenity-cloudwatch` + `serenity-secops` + `serenity-ses`).
 
 ```bash
 cd examples/full
@@ -141,6 +142,7 @@ After `terraform apply`:
 - **[`modules/serenity-core` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-core/README.md):** Serverless Core Hub (DynamoDB Hub, CloudFront OAC Web Console, Edge IP Filter, Cognito/OIDC Authentication & Live API Lambda).
 - **[`modules/serenity-bot` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-bot/README.md):** AI Orchestrator setup, Bedrock IAM permissions, and opt-in connectors.
 - **[`modules/serenity-cloudwatch` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-cloudwatch/README.md):** EventBridge CloudWatch alarm ingestion, Slack/Hub routing Lambda, declarative alarms, and `serenity-agent-cw`.
+- **[`modules/serenity-secops` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-secops/README.md):** Dedicated CVE DynamoDB table, autonomous `serenity-agent-secops` vulnerability verification, and per-service/history dashboard.
 - **[`modules/serenity-ses` Documentation](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/modules/serenity-ses/README.md):** AWS SES v2 Dedicated IP Pool, Bounce/Complaint stream, and `serenity-agent-ses`.
 - **[Slack App Manifest & Setup (`docs/slack-app.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/docs/slack-app.md):** Ready-to-paste Slack Socket Mode YAML manifest and required OAuth scopes.
 - **[Security Policy & Threat Model (`SECURITY.md`)](https://github.com/e-serenity/terraform-aws-serenity-ops/blob/main/SECURITY.md):** Defense-in-depth architecture and vulnerability disclosure.
@@ -171,6 +173,7 @@ After `terraform apply`:
 | <a name="module_serenity_bot"></a> [serenity_bot](#module\_serenity_bot) | ./modules/serenity-bot | n/a |
 | <a name="module_serenity_cloudwatch"></a> [serenity_cloudwatch](#module\_serenity_cloudwatch) | ./modules/serenity-cloudwatch | n/a |
 | <a name="module_serenity_core"></a> [serenity_core](#module\_serenity_core) | ./modules/serenity-core | n/a |
+| <a name="module_serenity_secops"></a> [serenity_secops](#module\_serenity_secops) | ./modules/serenity-secops | n/a |
 | <a name="module_serenity_ses"></a> [serenity_ses](#module\_serenity_ses) | ./modules/serenity-ses | n/a |
 
 ## Inputs
@@ -190,7 +193,7 @@ After `terraform apply`:
 | <a name="input_bot_enable_aws_readonly_access"></a> [bot_enable_aws_readonly_access](#input\_bot_enable_aws_readonly_access) | Opt-in: Attach the broad AWS managed ReadOnlyAccess policy to the Serenity-Bot task role in addition to the default least-privilege observability policy | `bool` | `false` | no |
 | <a name="input_bot_enable_execute_command"></a> [bot_enable_execute_command](#input\_bot_enable_execute_command) | Whether to enable Amazon ECS Exec on the Serenity-Bot task (defaults to false for least-privilege container hardening) | `bool` | `false` | no |
 | <a name="input_bot_existing_secret_arn"></a> [bot_existing_secret_arn](#input\_bot_existing_secret_arn) | ARN of an existing AWS Secrets Manager secret containing Serenity-Bot credentials (required when bot_create_secrets = false and enable_bot = true) | `string` | `""` | no |
-| <a name="input_bot_image"></a> [bot_image](#input\_bot_image) | Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.4). | `string` | `"ghcr.io/e-serenity/serenity-bot:0.1.4"` | no |
+| <a name="input_bot_image"></a> [bot_image](#input\_bot_image) | Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.5). | `string` | `"ghcr.io/e-serenity/serenity-bot:0.1.5"` | no |
 | <a name="input_bot_initial_secrets"></a> [bot_initial_secrets](#input\_bot_initial_secrets) | Optional initial secrets map to seed into AWS Secrets Manager when bot_create_secrets = true (merged over defaults). Prefer populating secrets directly in AWS Secrets Manager or passing 'bot_existing_secret_arn' in production to avoid storing tokens in Terraform state. | `map(string)` | `{}` | no |
 | <a name="input_bot_memory"></a> [bot_memory](#input\_bot_memory) | Memory in MiB allocated to the Serenity-Bot ECS task (e.g., 1024 = 1 GiB) | `number` | `1024` | no |
 | <a name="input_bot_readonly_root_filesystem"></a> [bot_readonly_root_filesystem](#input\_bot_readonly_root_filesystem) | Whether to mount the container root filesystem as read-only (defaults to true with a /tmp tmpfs mount) | `bool` | `true` | no |
@@ -248,6 +251,7 @@ After `terraform apply`:
 | <a name="input_enable_pii_redaction"></a> [enable_pii_redaction](#input\_enable_pii_redaction) | Enable automatic scrubbing of secrets, API keys, and sensitive tokens across logs, prompts, and Slack outputs | `bool` | `true` | no |
 | <a name="input_enable_platform_alarms"></a> [enable_platform_alarms](#input\_enable_platform_alarms) | When true, provisions a predefined suite of CloudWatch alarms to monitor the Serenity-Ops platform itself (ECS CPU/Memory, Bot Error Logs, and DynamoDB Hub errors) | `bool` | `false` | no |
 | <a name="input_enable_s3_endpoint"></a> [enable_s3_endpoint](#input\_enable_s3_endpoint) | Enable S3 Gateway VPC Endpoint (free, used when cluster_arn is empty) | `bool` | `true` | no |
+| <a name="input_enable_secops"></a> [enable_secops](#input\_enable_secops) | Enable the Serenity-SecOps CVE triage module (dedicated CVE DynamoDB table, autonomous serenity-agent-secops sub-agent role, and vulnerability dashboard) | `bool` | `false` | no |
 | <a name="input_enable_ses"></a> [enable_ses](#input\_enable_ses) | Enable the Serenity-SES governance module (SES v2 Configuration Set, Bounce/Complaint processor, and scoped serenity-agent-ses role) | `bool` | `false` | no |
 | <a name="input_environment"></a> [environment](#input\_environment) | Deployment environment name (e.g., dev, preprod, prod) | `string` | `"preprod"` | no |
 | <a name="input_existing_private_route_table_ids"></a> [existing_private_route_table_ids](#input\_existing_private_route_table_ids) | Existing private route table IDs for the S3 Gateway VPC Endpoint (optional when create_vpc = false) | `list(string)` | `[]` | no |
@@ -268,6 +272,12 @@ After `terraform apply`:
 | <a name="input_project_name"></a> [project_name](#input\_project_name) | Project name and resource prefix (e.g., serenity-ops) | `string` | `"serenity-ops"` | no |
 | <a name="input_public_subnet_cidrs"></a> [public_subnet_cidrs](#input\_public_subnet_cidrs) | Public subnet CIDR blocks (used when create_vpc = true and cluster_arn is empty) | `list(string)` | `["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24"]` | no |
 | <a name="input_region"></a> [region](#input\_region) | Target AWS region | `string` | `"eu-west-3"` | no |
+| <a name="input_secops_cve_table_name"></a> [secops_cve_table_name](#input\_secops_cve_table_name) | Optional custom name for the dedicated Serenity-SecOps CVE DynamoDB table (defaults to '<secops_name_prefix>-secops-cves') | `string` | `""` | no |
+| <a name="input_secops_deletion_protection_enabled"></a> [secops_deletion_protection_enabled](#input\_secops_deletion_protection_enabled) | Enable deletion protection on the dedicated Serenity-SecOps CVE DynamoDB table | `bool` | `false` | no |
+| <a name="input_secops_enable_agent"></a> [secops_enable_agent](#input\_secops_enable_agent) | Whether to provision the scoped IAM role serenity-agent-secops when enable_secops = true | `bool` | `true` | no |
+| <a name="input_secops_enable_osv_lookup"></a> [secops_enable_osv_lookup](#input\_secops_enable_osv_lookup) | Allow the serenity-agent-secops sub-agent inside Serenity-Bot to query the public read-only OSV.dev vulnerability API to verify CVEs and fixed versions (set to false in air-gapped VPCs) | `bool` | `true` | no |
+| <a name="input_secops_enable_pitr"></a> [secops_enable_pitr](#input\_secops_enable_pitr) | Enable Point-in-Time Recovery (PITR) on the dedicated Serenity-SecOps CVE DynamoDB table | `bool` | `false` | no |
+| <a name="input_secops_name_prefix"></a> [secops_name_prefix](#input\_secops_name_prefix) | Prefix applied to all created Serenity-SecOps DynamoDB and IAM resources (defaults to <project_name>-<environment>) | `string` | `""` | no |
 | <a name="input_ses_enable_agent"></a> [ses_enable_agent](#input\_ses_enable_agent) | Whether to provision the scoped IAM role serenity-agent-ses when enable_ses = true | `bool` | `true` | no |
 | <a name="input_ses_enable_dedicated_ip_pool"></a> [ses_enable_dedicated_ip_pool](#input\_ses_enable_dedicated_ip_pool) | Whether to provision an AWS SES v2 Managed Dedicated IP Pool when enable_ses = true (disabled by default to avoid monthly AWS dedicated IP charges; set to true when dedicated IPs are required) | `bool` | `false` | no |
 | <a name="input_ses_name_prefix"></a> [ses_name_prefix](#input\_ses_name_prefix) | Prefix applied to all created AWS SES, SNS, SQS, and Lambda resources (defaults to <project_name>-<environment>) | `string` | `""` | no |
@@ -314,6 +324,9 @@ After `terraform apply`:
 | <a name="output_dashboard_url"></a> [dashboard_url](#output\_dashboard_url) | HTTPS URL of the Serenity-Ops Web Dashboard (CloudFront) |
 | <a name="output_dynamodb_hub_table_arn"></a> [dynamodb_hub_table_arn](#output\_dynamodb_hub_table_arn) | Central DynamoDB Hub table ARN |
 | <a name="output_dynamodb_hub_table_name"></a> [dynamodb_hub_table_name](#output\_dynamodb_hub_table_name) | Central DynamoDB Hub table name (null when enable_core = false or enable_dynamodb_hub = false) |
+| <a name="output_secops_agent_role_arn"></a> [secops_agent_role_arn](#output\_secops_agent_role_arn) | ARN of the scoped IAM role serenity-agent-secops for autonomous CVE verification and Web Console reads (when enable_secops = true) |
+| <a name="output_secops_cve_table_arn"></a> [secops_cve_table_arn](#output\_secops_cve_table_arn) | ARN of the dedicated DynamoDB table storing verified CVEs and daily history snapshots (when enable_secops = true) |
+| <a name="output_secops_cve_table_name"></a> [secops_cve_table_name](#output\_secops_cve_table_name) | Name of the dedicated DynamoDB table storing verified CVEs and daily history snapshots (when enable_secops = true) |
 | <a name="output_ses_agent_role_arn"></a> [ses_agent_role_arn](#output\_ses_agent_role_arn) | ARN of the scoped IAM role serenity-agent-ses for AI orchestrator delegation |
 | <a name="output_ses_configuration_set"></a> [ses_configuration_set](#output\_ses_configuration_set) | Name of the SES v2 configuration set (when enable_ses = true) |
 | <a name="output_ses_dedicated_pool_name"></a> [ses_dedicated_pool_name](#output\_ses_dedicated_pool_name) | Name of the SES managed dedicated IP pool (null when disabled) |

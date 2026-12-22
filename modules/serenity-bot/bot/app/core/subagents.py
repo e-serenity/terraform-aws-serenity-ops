@@ -11,7 +11,7 @@ from typing import Any
 import boto3
 from langchain_core.tools import tool
 
-from app.core import confirmations, hub
+from app.core import confirmations, hub, secops
 
 logger = logging.getLogger("serenity-ops.subagents")
 AWS_REGION = os.environ.get("AWS_REGION", os.environ.get("AWS_DEFAULT_REGION", "eu-west-3"))
@@ -251,6 +251,15 @@ def get_dynamic_tools() -> tuple[list[Any], list[str]]:
             agent_descriptions.append(
                 f"- `serenity-agent-cw` (SCOPED WRITE - {role_arn}): Creation and modification of CloudWatch alarms (subject to human approval)."
             )
+
+        if mod_id == "serenity-secops" and role_arn:
+            cve_table = mod.get("cve_table_name") or ""
+            if cve_table:
+                tools.extend(secops.create_secops_tools(role_arn, cve_table, assume_subagent_role))
+                agent_descriptions.append(
+                    f"- `serenity-agent-secops` (SCOPED WRITE AUTONOMOUS - {role_arn} -> DynamoDB `{cve_table}`): "
+                    "CVE verification (OSV.dev + internal context/repos) and autonomous upsert into the dedicated CVE DynamoDB table (no human approval required)."
+                )
 
     return tools, agent_descriptions
 

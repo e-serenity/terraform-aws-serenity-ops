@@ -52,6 +52,9 @@ class Settings:
     dynamodb_table_name: str = os.getenv("DYNAMODB_TABLE_NAME", "")
     history_retention_days: int = int(os.getenv("HISTORY_RETENTION_DAYS", "90"))
 
+    # SecOps Sub-Agent Settings
+    secops_enable_osv_lookup: bool = _as_bool(os.getenv("SECOPS_ENABLE_OSV_LOOKUP"), default=True)
+
     # Integrations: Datadog
     enable_datadog: bool = _as_bool(os.getenv("ENABLE_DATADOG"))
     datadog_api_key: str = os.getenv("DATADOG_API_KEY", "")

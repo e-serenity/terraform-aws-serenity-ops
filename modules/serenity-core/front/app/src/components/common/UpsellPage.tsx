@@ -68,6 +68,17 @@ export const UpsellPage: React.FC<UpsellPageProps> = ({ module }) => {
             'Strictly limited write scope: human-approved alarm creation/deletion restricted to aws:RequestTag & aws:ResourceTag ManagedBy=serenity-ops, with explicit Deny on unmanaged alarms.'
           ),
         };
+      case 'serenity-secops':
+        return {
+          resources: t(
+            'Table DynamoDB dédiée aux CVE (PAY_PER_REQUEST + GSI status & cve_id), enregistrement Hub auto-discovery et rôle IAM scopé serenity-agent-secops.',
+            'Dedicated CVE DynamoDB table (PAY_PER_REQUEST + status & cve_id GSIs), Hub auto-discovery item and scoped serenity-agent-secops IAM role.'
+          ),
+          governance: t(
+            'Le sous-agent serenity-agent-secops vérifie les alertes CVE Slack (OSV.dev + contexte repos) et met à jour en autonomie uniquement sa table DynamoDB dédiée (zéro accès infrastructure).',
+            'The serenity-agent-secops sub-agent verifies Slack CVE alerts (OSV.dev + repository context) and autonomously updates only its dedicated DynamoDB table (zero infrastructure access).'
+          ),
+        };
       default:
         return {
           resources: t(
@@ -124,6 +135,20 @@ export const UpsellPage: React.FC<UpsellPageProps> = ({ module }) => {
   enable_eventbridge_ingestion = true
   slack_channel                = "#ops-alerts"
   slack_secrets_arn            = module.serenity_bot.secrets_manager_secret_arn
+}`
+    : module.id === 'serenity-secops'
+    ? `module "serenity_secops" {
+  source  = "${module.registrySource}"
+  version = "~> 0.1"
+
+  name_prefix             = "serenity-prod"
+  environment             = "prod"
+  serenity_ops_table_name = module.serenity_core.dynamodb_hub_table_name
+  enable_serenity_agent   = true
+  agent_trusted_principal_arns = [
+    module.serenity_bot.tasks_iam_role_arn,
+    module.serenity_core.dashboard_api_role_arn,
+  ]
 }`
     : `# ${t('Module en cours de développement (Roadmap)', 'Upcoming module (Roadmap)')}
 module "${module.id.replace('serenity-', 'serenity_')}" {

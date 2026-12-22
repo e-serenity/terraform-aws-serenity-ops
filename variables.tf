@@ -32,6 +32,12 @@ variable "enable_cloudwatch" {
   default     = false
 }
 
+variable "enable_secops" {
+  description = "Enable the Serenity-SecOps CVE triage module (dedicated CVE DynamoDB table, autonomous serenity-agent-secops sub-agent role, and vulnerability dashboard)"
+  type        = bool
+  default     = false
+}
+
 variable "project_name" {
   description = "Project name and resource prefix (e.g., serenity-ops)"
   type        = string
@@ -241,9 +247,9 @@ variable "bot_initial_secrets" {
 }
 
 variable "bot_image" {
-  description = "Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.4)."
+  description = "Container image URI used when bot_create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.5)."
   type        = string
-  default     = "ghcr.io/e-serenity/serenity-bot:0.1.4"
+  default     = "ghcr.io/e-serenity/serenity-bot:0.1.5"
 }
 
 variable "bot_create_ecr_repository" {
@@ -700,6 +706,46 @@ variable "slack_allowed_user_ids" {
 
 variable "slack_allow_direct_messages" {
   description = "Whether Serenity-Bot responds to 1-on-1 Direct Messages (IM). When slack_allowed_user_ids is set, only listed users can DM the bot."
+  type        = bool
+  default     = true
+}
+
+# ------------------------------------------------------------------------------
+# Serenity-SecOps (Dedicated CVE DynamoDB Table & Sub-Agent)
+# ------------------------------------------------------------------------------
+
+variable "secops_name_prefix" {
+  description = "Prefix applied to all created Serenity-SecOps DynamoDB and IAM resources (defaults to <project_name>-<environment>)"
+  type        = string
+  default     = ""
+}
+
+variable "secops_cve_table_name" {
+  description = "Optional custom name for the dedicated Serenity-SecOps CVE DynamoDB table (defaults to '<secops_name_prefix>-secops-cves')"
+  type        = string
+  default     = ""
+}
+
+variable "secops_enable_pitr" {
+  description = "Enable Point-in-Time Recovery (PITR) on the dedicated Serenity-SecOps CVE DynamoDB table"
+  type        = bool
+  default     = false
+}
+
+variable "secops_deletion_protection_enabled" {
+  description = "Enable deletion protection on the dedicated Serenity-SecOps CVE DynamoDB table"
+  type        = bool
+  default     = false
+}
+
+variable "secops_enable_agent" {
+  description = "Whether to provision the scoped IAM role serenity-agent-secops when enable_secops = true"
+  type        = bool
+  default     = true
+}
+
+variable "secops_enable_osv_lookup" {
+  description = "Allow the serenity-agent-secops sub-agent inside Serenity-Bot to query the public read-only OSV.dev vulnerability API to verify CVEs and fixed versions (set to false in air-gapped VPCs)"
   type        = bool
   default     = true
 }

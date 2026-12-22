@@ -291,6 +291,9 @@ export const Overview: React.FC<OverviewProps> = ({ setCurrentTab }) => {
                       {mod.id === 'serenity-cloudwatch' && (
                         <Activity className="w-4 h-4" />
                       )}
+                      {mod.id === 'serenity-secops' && (
+                        <ShieldAlert className="w-4 h-4" />
+                      )}
                       {mod.id === 'serenity-core' && (
                         <ShieldCheck className="w-4 h-4" />
                       )}

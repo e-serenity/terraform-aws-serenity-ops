@@ -142,6 +142,7 @@ module "ecs_service" {
         { name = "SLACK_ALLOWED_CHANNEL_IDS", value = join(",", var.slack_allowed_channel_ids) },
         { name = "SLACK_ALLOWED_USER_IDS", value = join(",", var.slack_allowed_user_ids) },
         { name = "SLACK_ALLOW_DIRECT_MESSAGES", value = tostring(var.slack_allow_direct_messages) },
+        { name = "SECOPS_ENABLE_OSV_LOOKUP", value = tostring(var.secops_enable_osv_lookup) },
       ], local.datadog_env)
 
       secrets = concat(local.base_secrets, local.datadog_secrets, local.gitlab_secrets, local.github_secrets)
@@ -299,7 +300,7 @@ resource "aws_dynamodb_table_item" "bot_registration" {
     name           = { S = "serenity-bot" }
     status         = { S = "ACTIVE" }
     environment    = { S = var.environment }
-    version        = { S = "0.1.4" }
+    version        = { S = "0.1.5" }
     retention_days = { N = tostring(var.history_retention_days) }
     integrations = {
       M = {
@@ -314,7 +315,7 @@ resource "aws_dynamodb_table_item" "bot_registration" {
 
 resource "aws_iam_policy" "sts_assume_subagents" {
   name        = "${var.application}-${var.environment}-sts-subagents-policy"
-  description = "Allows Serenity-Bot to assume scoped domain sub-agent roles (SES, CloudWatch) in the current AWS account after human approval"
+  description = "Allows Serenity-Bot to assume scoped domain sub-agent roles (SES, CloudWatch, SecOps) in the current AWS account"
 
   policy = jsonencode({
     Version = "2012-10-17"

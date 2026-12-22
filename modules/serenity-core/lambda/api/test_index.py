@@ -521,3 +521,83 @@ def test_cloudwatch_hub_alarm_merge_and_subagent_actions(monkeypatch, rsa_keypai
     )
     assert approve_resp["statusCode"] == 200
     mock_cw.delete_alarms.assert_called_once_with(AlarmNames=["hub-synced-alarm"])
+
+
+def test_secops_dedicated_table_discovery_and_state(monkeypatch, rsa_keypair):
+    _configure_auth(monkeypatch, rsa_keypair, mode="none")
+    _mock_dynamodb_and_cw(
+        monkeypatch,
+        items_by_pk={
+            "SERENITY#MODULES": [
+                {
+                    "PK": "SERENITY#MODULES",
+                    "SK": "MOD#serenity-secops",
+                    "name": "serenity-secops",
+                    "status": "ACTIVE",
+                    "version": "0.1.5",
+                    "agent_role_arn": "arn:aws:iam::123456789012:role/serenity-ops-serenity-agent-secops",
+                    "cve_table_name": "serenity-ops-secops-cves",
+                }
+            ],
+        },
+    )
+
+    mock_sts = MagicMock()
+    mock_sts.assume_role.return_value = {
+        "Credentials": {
+            "AccessKeyId": "ASIAEXAMPLE",
+            "SecretAccessKey": "secret",
+            "SessionToken": "token",
+        }
+    }
+    monkeypatch.setattr(api, "sts_client", mock_sts)
+
+    mock_cve_table = MagicMock()
+    mock_cve_table.scan.return_value = {
+        "Items": [
+            {
+                "PK": "SERVICE#app-checkout",
+                "SK": "CVE#CVE-2026-5001",
+                "cve_id": "CVE-2026-5001",
+                "service": "App Checkout",
+                "service_slug": "app-checkout",
+                "service_type": "app",
+                "severity": "CRITICAL",
+                "status": "OPEN",
+                "feasible": True,
+                "feasibility_reason": "Patched in v2.4.1",
+                "package_name": "express",
+                "installed_version": "4.18.0",
+                "fixed_version": "4.21.2",
+                "ticket_urls": ["https://jira.example.com/browse/SEC-42", "javascript:bad"],
+                "verification_summary": "Verified via OSV.dev and package.json",
+                "first_seen": "2026-12-20T09:00:00Z",
+                "updated_at": "2026-12-22T10:00:00Z",
+            },
+            {
+                "PK": "HISTORY",
+                "SK": "DATE#2026-12-22",
+                "date": "2026-12-22",
+                "total": 1,
+                "new": 1,
+                "closed": 0,
+            },
+        ]
+    }
+    mock_dynamo_res = MagicMock()
+    mock_dynamo_res.Table.return_value = mock_cve_table
+    mock_session = MagicMock()
+    mock_session.resource.return_value = mock_dynamo_res
+    monkeypatch.setattr(api.boto3, "Session", MagicMock(return_value=mock_session))
+
+    resp = api.handler(_make_event("/api/state"), None)
+    assert resp["statusCode"] == 200
+    body = json.loads(resp["body"])
+    assert "serenity-secops" in body["installedModules"]
+    assert len(body["secopsCves"]) == 1
+    assert body["secopsCves"][0]["cveId"] == "CVE-2026-5001"
+    assert body["secopsCves"][0]["feasible"] is True
+    assert body["secopsCves"][0]["ticketUrls"] == ["https://jira.example.com/browse/SEC-42"]
+    assert body["secopsHistory"] == [{"date": "2026-12-22", "total": 1, "new": 1, "closed": 0}]
+    mock_sts.assume_role.assert_called_once()
+    mock_dynamo_res.Table.assert_called_once_with("serenity-ops-secops-cves")

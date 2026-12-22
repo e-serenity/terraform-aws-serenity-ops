@@ -71,8 +71,8 @@ run "default_finops_and_security_hardening" {
   }
 
   assert {
-    condition     = var.bot_image == "ghcr.io/e-serenity/serenity-bot:0.1.4"
-    error_message = "bot_image must default to the pinned SemVer tag :0.1.4."
+    condition     = var.bot_image == "ghcr.io/e-serenity/serenity-bot:0.1.5"
+    error_message = "bot_image must default to the pinned SemVer tag :0.1.5."
   }
 
   assert {
@@ -227,5 +227,30 @@ run "cloudwatch_module_composition_and_alarms" {
   assert {
     condition     = var.cw_enable_agent == true && var.cw_enable_eventbridge_ingestion == true
     error_message = "cw_enable_agent and cw_enable_eventbridge_ingestion should default to true."
+  }
+}
+
+run "secops_module_composition_and_table" {
+  command = plan
+
+  variables {
+    project_name                       = "serenity-test"
+    environment                        = "preprod"
+    region                             = "eu-west-3"
+    enable_core                        = true
+    enable_bot                         = true
+    enable_secops                      = true
+    secops_enable_pitr                 = true
+    secops_deletion_protection_enabled = false
+  }
+
+  assert {
+    condition     = length(module.serenity_secops) == 1
+    error_message = "serenity_secops module should be enabled when enable_secops = true."
+  }
+
+  assert {
+    condition     = var.secops_enable_agent == true && var.secops_enable_osv_lookup == true
+    error_message = "secops_enable_agent and secops_enable_osv_lookup should default to true."
   }
 }

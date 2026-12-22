@@ -58,6 +58,8 @@ def get_active_modules() -> list[dict]:
                     "status": item.get("status", "ACTIVE"),
                     "version": item.get("version", "1.0.0"),
                     "agent_role_arn": item.get("agent_role_arn", ""),
+                    "cve_table_name": item.get("cve_table_name", ""),
+                    "cve_table_arn": item.get("cve_table_arn", ""),
                 })
         logger.info("Discovered %d active module(s) in %s: %s", len(active), TABLE_NAME, [m['id'] for m in active])
         return active

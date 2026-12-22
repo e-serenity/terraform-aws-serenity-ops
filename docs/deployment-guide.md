@@ -12,18 +12,20 @@
   - [Option B: Deploy `serenity-bot` Standalone (AI Reports on Slack Alerts)](#option-b-deploy-serenity-bot-standalone-ai-reports-on-slack-alerts)
   - [Option C: Deploy `serenity-ses` Standalone (SES v2 Protection, No AI)](#option-c-deploy-serenity-ses-standalone-ses-v2-protection-no-ai)
   - [Option D: Deploy `serenity-cloudwatch` Submodule (EventBridge Alarm Ingestion & `serenity-agent-cw`)](#option-d-deploy-serenity-cloudwatch-submodule-eventbridge-alarm-ingestion--serenity-agent-cw)
+  - [Option E: Deploy `serenity-secops` Submodule (Autonomous CVE Triage & Dedicated DynamoDB Table)](#option-e-deploy-serenity-secops-submodule-autonomous-cve-triage--dedicated-dynamodb-table)
 
 ---
 
 ## Modular Ecosystem & Independent Deployment
 
-The root module (`e-serenity/serenity-ops/aws`) composes the suite with `enable_core`, `enable_bot`, `enable_cloudwatch`, and `enable_ses` flags, and each submodule under `modules/` can also be deployed independently using Terraform Registry submodule syntax (`//modules/<name>`). When connected to `serenity-ops-hub`, modules register themselves in DynamoDB (`PK=SERENITY#MODULES`) and appear automatically in the Web Console:
+The root module (`e-serenity/serenity-ops/aws`) composes the suite with `enable_core`, `enable_bot`, `enable_cloudwatch`, `enable_secops`, and `enable_ses` flags, and each submodule under `modules/` can also be deployed independently using Terraform Registry submodule syntax (`//modules/<name>`). When connected to `serenity-ops-hub`, modules register themselves in DynamoDB (`PK=SERENITY#MODULES`) and appear automatically in the Web Console:
 
 | Terraform Module & Source Path | Role & Capabilities | Standalone Mode | Hub-Coupled Mode (`serenity-ops-hub`) |
 | :--- | :--- | :---: | :---: |
 | **[`modules/serenity-core`](../modules/serenity-core)**<br>`e-serenity/serenity-ops/aws//modules/serenity-core` | **Serverless Core Hub & Live Web Console ($0/hr idle)**: `serenity-ops-hub` DynamoDB table (native TTL), Private S3 + CloudFront OAC + Fail-Closed Edge IPv4/IPv6 Filter + AWS Cognito / BYO OIDC Auth (PKCE + JWT) + ARM64 Live API Lambda. | ✅ | ✅ *(Central Hub)* |
 | **[`modules/serenity-bot`](../modules/serenity-bot)**<br>`e-serenity/serenity-ops/aws//modules/serenity-bot` | **AI Orchestrator (Bedrock & Slack)**: Real-time Alert RCA, Chatbot, opt-in integrations (`enable_gitlab`, `enable_datadog`...) and Human-in-the-Loop approval queue. Creates its own VPC, S3 Gateway Endpoint & ECS Managed Instances cluster by default, or deploys onto an existing `cluster_arn` without creating a VPC. | ✅ *(Slack-only, no DynamoDB needed)* | ✅ *(Syncs Web Console + unlocks AI across modules)* |
 | **[`modules/serenity-cloudwatch`](../modules/serenity-cloudwatch)**<br>`e-serenity/serenity-ops/aws//modules/serenity-cloudwatch` | **AWS CloudWatch Governance ($0/hr idle)**: EventBridge region-wide alarm state ingestion, SNS + ARM64 router Lambda (Hub sync & Slack Block Kit dispatch + SQS DLQ), declarative `metric_alarms`, and ABAC tag-scoped `serenity-agent-cw` IAM role. | ✅ *(EventBridge/SNS/Slack routing)* | ✅ *(Hub state sync + AI alarm creation/deletion)* |
+| **[`modules/serenity-secops`](../modules/serenity-secops)**<br>`e-serenity/serenity-ops/aws//modules/serenity-secops` | **SecOps CVE Triage & Tracking ($0/hr idle)**: Dedicated CVE DynamoDB table (`status-index`, `cve-id-index`, daily history snapshots) and scoped `serenity-agent-secops` IAM role for autonomous Slack CVE verification. | ✅ *(Dedicated CVE table)* | ✅ *(Hub discovery + AI CVE verification + Service/History Web Console)* |
 | **[`modules/serenity-ses`](../modules/serenity-ses)**<br>`e-serenity/serenity-ops/aws//modules/serenity-ses` | **AWS SES v2 Governance**: Optional Managed Dedicated IP Pool (`false` by default), Configuration Set, ARM64 Bounce/Complaint processor Lambda (Node.js 26 + SQS/DLQ), and scoped `serenity-agent-ses` IAM role. | ✅ *(Pure SES protection)* | ✅ *(Hub telemetry + AI-assisted remediation)* |
 | **`modules/serenity-finops`** *(Coming Soon)* | **Account-Wide FinOps Optimization**: Orphaned resource detection and automated rightsizing under human approval. | 🔜 | 🔜 |
 
@@ -53,6 +55,7 @@ module "serenity_ops" {
   enable_core       = true
   enable_bot        = true
   enable_cloudwatch = true
+  enable_secops     = true
   enable_ses        = true
 
   cw_slack_channel         = "#ops-alerts"
@@ -115,5 +118,23 @@ module "serenity_cloudwatch" {
   agent_trusted_principal_arns = [module.serenity_bot.tasks_iam_role_arn]
   slack_channel                = "#ops-alerts"
   slack_secrets_arn            = module.serenity_bot.secrets_manager_secret_arn
+}
+```
+
+### Option E: Deploy `serenity-secops` Submodule (Autonomous CVE Triage & Dedicated DynamoDB Table)
+
+```hcl
+module "serenity_secops" {
+  source  = "e-serenity/serenity-ops/aws//modules/serenity-secops"
+  version = "~> 0.1"
+
+  name_prefix             = "serenity-prod"
+  environment             = "prod"
+  serenity_ops_table_name = module.serenity_core.dynamodb_hub_table_name
+  enable_serenity_agent   = true
+  agent_trusted_principal_arns = [
+    module.serenity_bot.tasks_iam_role_arn,
+    module.serenity_core.dashboard_api_role_arn,
+  ]
 }
 ```

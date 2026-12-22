@@ -1,8 +1,16 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from typing import Any
 
 from app.integrations.datadog import is_datadog_alert
+
+CVE_ID_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.IGNORECASE)
+GHSA_ID_RE = re.compile(r"\bGHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}\b", re.IGNORECASE)
+
+CVE_KEYWORDS = (
+    "vulnerability", "vulnerabilities", "dependabot", "trivy", "aws inspector",
+    "inspector2", "snyk", "grype", "security advisory", "cvss",
+)
 
 RECOVERY_KEYWORDS = (
     "recovered:", "fixed:", "ok:", "resolved:", "[ok]", "status: ok",
@@ -20,12 +28,13 @@ ALERT_KEYWORDS = (
 class ParsedAlert:
     """Structured representation of an intercepted monitoring alert."""
     is_alert: bool
-    source: str  # "aws_cloudwatch", "datadog", "grafana_alertmanager", "generic"
+    source: str  # "aws_cloudwatch", "datadog", "grafana_alertmanager", "cve_security", "generic"
     severity: str  # "CRITICAL", "HIGH", "WARN", "INFO"
     title: str
     full_text: str
     service: str | None = None
     environment: str | None = None
+    cve_ids: list[str] = field(default_factory=list)
 
 
 def extract_slack_event_content(event: dict[str, Any]) -> str:
@@ -36,8 +45,8 @@ def extract_slack_event_content(event: dict[str, Any]) -> str:
         fragments.append(raw_text)
 
     for item in event.get("attachments") or []:
-        for field in ("title", "pretext", "text", "fallback", "footer"):
-            if val := item.get(field):
+        for attr_name in ("title", "pretext", "text", "fallback", "footer"):
+            if val := item.get(attr_name):
                 fragments.append(str(val))
         for custom_field in item.get("fields") or []:
             for key in ("title", "value"):
@@ -79,6 +88,29 @@ def is_cloudwatch_alert(event: dict[str, Any], text_lower: str) -> bool:
         or "aws/dynamodb" in text_lower
         or "statechange: alarm" in text_lower
     )
+
+
+def extract_cve_ids(text: str) -> list[str]:
+    """Extracts unique, uppercase CVE/GHSA identifiers from alert or message text."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for pattern in (CVE_ID_RE, GHSA_ID_RE):
+        for match in pattern.findall(text or ""):
+            norm = match.upper()
+            if norm not in seen:
+                seen.add(norm)
+                found.append(norm)
+    return found
+
+
+def is_cve_alert(event: dict[str, Any], text_lower: str, cve_ids: list[str]) -> bool:
+    """Detects whether a Slack alert concerns a CVE or security vulnerability."""
+    if cve_ids:
+        return True
+    username = (event.get("username") or "").lower()
+    if any(scanner in username for scanner in ("trivy", "inspector", "dependabot", "snyk", "renovate", "secops", "security")):
+        return True
+    return any(k in text_lower for k in CVE_KEYWORDS)
 
 
 def is_grafana_alert(event: dict[str, Any], text_lower: str) -> bool:
@@ -133,6 +165,7 @@ def parse_inbound_alert(
     # Prevent bot from responding to its own diagnostic outputs or acknowledgement messages
     if "serenity-ops" in text_lower and (
         "is investigating" in text_lower
+        or "is delegating" in text_lower
         or "is processing your request" in text_lower
         or "initiating automated investigation" in text_lower
         or "lance une enquête" in text_lower
@@ -141,17 +174,22 @@ def parse_inbound_alert(
     ):
         return None
 
-    # Skip recovery notifications
-    if any(k in text_lower for k in RECOVERY_KEYWORDS):
+    cve_ids = extract_cve_ids(full_text)
+    is_cve = is_cve_alert(event, text_lower, cve_ids)
+
+    # Skip recovery notifications (for non-CVE alerts, as CVE payloads often include "Fixed: <version>")
+    if not is_cve and any(k in text_lower for k in RECOVERY_KEYWORDS):
         return None
 
     # Check alert status keywords
-    has_alert_indicator = any(k in text_lower for k in ALERT_KEYWORDS)
+    has_alert_indicator = is_cve or any(k in text_lower for k in ALERT_KEYWORDS)
     if not has_alert_indicator:
         return None
 
     # Classify origin source
-    if is_cloudwatch_alert(event, text_lower):
+    if is_cve:
+        source = "cve_security"
+    elif is_cloudwatch_alert(event, text_lower):
         source = "aws_cloudwatch"
     elif is_datadog_alert(event, text_lower):
         source = "datadog"
@@ -185,6 +223,7 @@ def parse_inbound_alert(
         full_text=full_text,
         service=detected_service,
         environment=env_match.group(1) if env_match else None,
+        cve_ids=cve_ids,
     )
 
 

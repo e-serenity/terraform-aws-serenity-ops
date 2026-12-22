@@ -212,20 +212,39 @@ def on_slack_message(event, client, ack):
     )
     source_label = parsed_alert.source.replace("_", " ").upper()
     svc_annotation = f" for service *{parsed_alert.service}*" if parsed_alert.service else ""
-    client.chat_postMessage(
-        channel=channel,
-        thread_ts=thread_ts,
-        text=f":mag: *Serenity-Ops* is investigating this alert ({source_label}){svc_annotation}…",
-    )
+    if parsed_alert.source == "cve_security":
+        cve_str = ", ".join(parsed_alert.cve_ids) if parsed_alert.cve_ids else "CVE"
+        client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text=f":shield: *Serenity-Ops* is delegating vulnerability verification ({cve_str}){svc_annotation}…",
+        )
+        investigation_payload = (
+            f"[CVE SECURITY ALERT]\n"
+            f"Source: {source_label}\n"
+            f"Detected CVE IDs: {', '.join(parsed_alert.cve_ids) or 'Extract from payload'}\n"
+            f"Reported Severity: {parsed_alert.severity}\n"
+            f"Target Service: {parsed_alert.service or 'Auto-detect from architecture context'}\n"
+            f"Alert Title: {parsed_alert.title}\n\n"
+            f"Instructions: If `serenity-agent-secops` is installed, verify each CVE (OSV.dev + internal context/repos), "
+            f"determine status and patch feasibility, and autonomously upsert the verified record into DynamoDB.\n\n"
+            f"Raw Alert Details:\n{parsed_alert.full_text}"
+        )
+    else:
+        client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text=f":mag: *Serenity-Ops* is investigating this alert ({source_label}){svc_annotation}…",
+        )
 
-    investigation_payload = (
-        f"[INCIDENT ALERT]\n"
-        f"Source: {source_label}\n"
-        f"Severity: {parsed_alert.severity}\n"
-        f"Target Service: {parsed_alert.service or 'Auto-detecting from architecture context'}\n"
-        f"Alert Title: {parsed_alert.title}\n\n"
-        f"Raw Alert Details:\n{parsed_alert.full_text}"
-    )
+        investigation_payload = (
+            f"[INCIDENT ALERT]\n"
+            f"Source: {source_label}\n"
+            f"Severity: {parsed_alert.severity}\n"
+            f"Target Service: {parsed_alert.service or 'Auto-detecting from architecture context'}\n"
+            f"Alert Title: {parsed_alert.title}\n\n"
+            f"Raw Alert Details:\n{parsed_alert.full_text}"
+        )
 
     threading.Thread(
         target=_execute_agent_workflow,

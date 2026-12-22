@@ -198,3 +198,22 @@ output "cw_custom_metric_alarm_arns" {
   description = "Map of alarm names to ARNs for declarative CloudWatch metric alarms provisioned via cw_metric_alarms"
   value       = try(module.serenity_cloudwatch[0].custom_metric_alarm_arns, {})
 }
+
+# ------------------------------------------------------------------------------
+# Serenity-SecOps
+# ------------------------------------------------------------------------------
+
+output "secops_cve_table_name" {
+  description = "Name of the dedicated DynamoDB table storing verified CVEs and daily history snapshots (when enable_secops = true)"
+  value       = try(module.serenity_secops[0].cve_table_name, null)
+}
+
+output "secops_cve_table_arn" {
+  description = "ARN of the dedicated DynamoDB table storing verified CVEs and daily history snapshots (when enable_secops = true)"
+  value       = try(module.serenity_secops[0].cve_table_arn, null)
+}
+
+output "secops_agent_role_arn" {
+  description = "ARN of the scoped IAM role serenity-agent-secops for autonomous CVE verification and Web Console reads (when enable_secops = true)"
+  value       = try(module.serenity_secops[0].agent_role_arn, null)
+}

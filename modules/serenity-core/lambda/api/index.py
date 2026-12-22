@@ -433,12 +433,102 @@ def _query_pk(table, pk_val: str, limit: int = 50, scan_forward: bool = False):
         return []
 
 
+def _load_secops_state(secops_mod: dict | None) -> tuple[list, list]:
+    """Reads CVE records and daily history snapshots from the dedicated serenity-secops DynamoDB table."""
+    if not secops_mod:
+        return [], []
+    cve_table_name = str(secops_mod.get("cve_table_name") or "").strip()
+    agent_role_arn = str(secops_mod.get("agent_role_arn") or "").strip()
+    if not cve_table_name or not agent_role_arn:
+        return [], []
+
+    try:
+        creds = sts_client.assume_role(
+            RoleArn=agent_role_arn,
+            RoleSessionName="serenity-core-secops-read",
+            DurationSeconds=900,
+        )["Credentials"]
+        session = boto3.Session(
+            aws_access_key_id=creds["AccessKeyId"],
+            aws_secret_access_key=creds["SecretAccessKey"],
+            aws_session_token=creds["SessionToken"],
+            region_name=REGION,
+        )
+        cve_table = session.resource("dynamodb", region_name=REGION).Table(cve_table_name)
+
+        raw_items = []
+        scan_kwargs = {}
+        while True:
+            resp = cve_table.scan(**scan_kwargs)
+            raw_items.extend(resp.get("Items", []))
+            last_key = resp.get("LastEvaluatedKey")
+            if not last_key or len(raw_items) >= 500:
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_key
+    except Exception:
+        return [], []
+
+    severity_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    cves = []
+    history = []
+
+    for item in raw_items:
+        pk = str(item.get("PK", ""))
+        sk = str(item.get("SK", ""))
+        if pk.startswith("SERVICE#") and sk.startswith("CVE#"):
+            cve_id = str(item.get("cve_id") or sk.replace("CVE#", "")).upper()
+            service_slug = str(item.get("service_slug") or pk.replace("SERVICE#", ""))
+            severity = str(item.get("severity", "MEDIUM")).upper()
+            if severity not in severity_rank:
+                severity = "MEDIUM"
+            status = str(item.get("status", "OPEN")).upper()
+            raw_tickets = item.get("ticket_urls") or []
+            ticket_urls = [
+                str(u) for u in raw_tickets
+                if isinstance(u, str) and u.startswith(("http://", "https://"))
+            ]
+            raw_neg = item.get("negative_findings") or []
+            cves.append({
+                "id": f"{service_slug}#{cve_id}",
+                "cveId": cve_id,
+                "service": str(item.get("service") or service_slug),
+                "serviceType": str(item.get("service_type", "app")),
+                "severity": severity,
+                "status": status,
+                "feasible": bool(item.get("feasible", True)),
+                "feasibilityReason": _redact_sensitive_text(str(item.get("feasibility_reason", ""))),
+                "packageName": str(item.get("package_name", "")),
+                "installedVersion": str(item.get("installed_version", "")),
+                "fixedVersion": str(item.get("fixed_version", "")),
+                "ticketUrls": ticket_urls,
+                "source": str(item.get("source", "slack")),
+                "verificationSummary": _redact_sensitive_text(str(item.get("verification_summary", ""))),
+                "negativeFindings": [_redact_sensitive_text(str(n)) for n in raw_neg if str(n).strip()],
+                "firstSeen": str(item.get("first_seen", ""))[:19],
+                "updatedAt": str(item.get("updated_at", ""))[:19],
+                "closedAt": str(item.get("closed_at", ""))[:19],
+                "updatedBy": str(item.get("updated_by", "serenity-agent-secops")),
+            })
+        elif pk == "HISTORY" and sk.startswith("DATE#"):
+            history.append({
+                "date": str(item.get("date") or sk.replace("DATE#", "")),
+                "total": int(item.get("total", 0)),
+                "new": int(item.get("new", 0)),
+                "closed": int(item.get("closed", 0)),
+            })
+
+    cves.sort(key=lambda c: (severity_rank.get(c["severity"], 9), c.get("updatedAt", "")), reverse=False)
+    history.sort(key=lambda h: h["date"])
+    return cves, history
+
+
 def _get_live_state(user_ctx: dict | None = None):
     table = dynamodb.Table(TABLE_NAME)
 
     mod_items = _query_pk(table, "SERENITY#MODULES", limit=50)
     installed_modules = ["serenity-core"]
     retention_days = RETENTION_DAYS
+    secops_mod = None
 
     for item in mod_items:
         sk = item.get("SK", "")
@@ -446,6 +536,8 @@ def _get_live_state(user_ctx: dict | None = None):
         mod_name = item.get("name") or sk.replace("MOD#", "")
         if status == "ACTIVE" and mod_name and mod_name not in installed_modules:
             installed_modules.append(mod_name)
+        if status == "ACTIVE" and mod_name == "serenity-secops":
+            secops_mod = item
         if item.get("retention_days"):
             try:
                 retention_days = int(item["retention_days"])
@@ -590,6 +682,8 @@ def _get_live_state(user_ctx: dict | None = None):
             "toolsUsed": item.get("toolsUsed", []),
         })
 
+    secops_cves, secops_history = _load_secops_state(secops_mod)
+
     payload = {
         "mode": "live",
         "accountId": _mask_account_id(ACCOUNT_ID),
@@ -603,6 +697,8 @@ def _get_live_state(user_ctx: dict | None = None):
         "cloudWatchAlarms": cw_alarms,
         "incidents": incidents,
         "chatMessages": chat_messages,
+        "secopsCves": secops_cves,
+        "secopsHistory": secops_history,
     }
     if user_ctx and user_ctx.get("authenticated"):
         payload["currentUser"] = {

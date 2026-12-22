@@ -2,6 +2,7 @@ import React from 'react';
 import { useDemo } from '../../context/DemoContext';
 import {
   Shield,
+  ShieldAlert,
   Bot,
   Activity,
   Mail,
@@ -30,6 +31,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, setCurrentTab }) =
         return <Mail className="w-4 h-4" />;
       case 'serenity-cloudwatch':
         return <Activity className="w-4 h-4" />;
+      case 'serenity-secops':
+        return <ShieldAlert className="w-4 h-4" />;
       case 'serenity-iam':
         return <Key className="w-4 h-4" />;
       case 'serenity-finops':

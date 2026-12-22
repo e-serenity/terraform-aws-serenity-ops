@@ -232,7 +232,7 @@ export const Topology: React.FC<TopologyProps> = ({ setCurrentTab }) => {
           <span className="h-px w-16 bg-slate-800"></span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {agents.map((agent) => {
             const isBaseBot = agent.targetModule === 'serenity-bot';
             const isModuleActive =

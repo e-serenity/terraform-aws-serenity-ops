@@ -3,14 +3,16 @@ locals {
   enable_bot        = var.create && var.enable_bot
   enable_ses        = var.create && var.enable_ses
   enable_cloudwatch = var.create && var.enable_cloudwatch
+  enable_secops     = var.create && var.enable_secops
 
   # Deterministic DynamoDB Hub table name when Core Hub is created so count conditions remain known at plan time
   resolved_hub_table_name = local.enable_core && var.enable_dynamodb_hub ? (
     coalesce(var.dynamodb_hub_table_name, "${var.project_name}-${var.environment}-hub")
   ) : var.dynamodb_table_name
 
-  ses_name_prefix = coalesce(var.ses_name_prefix, "${var.project_name}-${var.environment}")
-  cw_name_prefix  = coalesce(var.cw_name_prefix, "${var.project_name}-${var.environment}")
+  ses_name_prefix    = coalesce(var.ses_name_prefix, "${var.project_name}-${var.environment}")
+  cw_name_prefix     = coalesce(var.cw_name_prefix, "${var.project_name}-${var.environment}")
+  secops_name_prefix = coalesce(var.secops_name_prefix, "${var.project_name}-${var.environment}")
 }
 
 module "serenity_core" {
@@ -120,6 +122,7 @@ module "serenity_bot" {
   slack_allowed_channel_ids   = var.slack_allowed_channel_ids
   slack_allowed_user_ids      = var.slack_allowed_user_ids
   slack_allow_direct_messages = var.slack_allow_direct_messages
+  secops_enable_osv_lookup    = var.secops_enable_osv_lookup
 
   application_context = var.application_context
 }
@@ -178,4 +181,24 @@ module "serenity_cloudwatch" {
 
   metric_alarms = var.cw_metric_alarms
   tags          = var.tags
+}
+
+module "serenity_secops" {
+  count  = local.enable_secops ? 1 : 0
+  source = "./modules/serenity-secops"
+
+  depends_on = [module.serenity_core]
+
+  name_prefix                 = local.secops_name_prefix
+  environment                 = var.environment
+  serenity_ops_table_name     = local.resolved_hub_table_name
+  cve_table_name              = var.secops_cve_table_name
+  enable_pitr                 = var.secops_enable_pitr
+  deletion_protection_enabled = var.secops_deletion_protection_enabled
+  enable_serenity_agent       = var.secops_enable_agent
+  agent_trusted_principal_arns = concat(
+    local.enable_bot ? [module.serenity_bot[0].tasks_iam_role_arn] : [],
+    local.enable_core && var.enable_dashboard ? [module.serenity_core[0].dashboard_api_role_arn] : [],
+  )
+  tags = var.tags
 }

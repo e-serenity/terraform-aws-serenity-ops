@@ -207,9 +207,9 @@ variable "ecs_burstable_performance" {
 # ------------------------------------------------------------------------------
 
 variable "image" {
-  description = "Container image URI used when create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.4) for reproducible zero-build deployments."
+  description = "Container image URI used when create_ecr_repository = false. Defaults to the pinned SemVer GHCR release image (:0.1.5) for reproducible zero-build deployments."
   type        = string
-  default     = "ghcr.io/e-serenity/serenity-bot:0.1.4"
+  default     = "ghcr.io/e-serenity/serenity-bot:0.1.5"
 }
 
 variable "create_ecr_repository" {
@@ -412,6 +412,12 @@ variable "slack_allowed_user_ids" {
 
 variable "slack_allow_direct_messages" {
   description = "Whether Serenity-Bot responds to 1-on-1 Direct Messages (IM). When slack_allowed_user_ids is set, only listed users can DM the bot."
+  type        = bool
+  default     = true
+}
+
+variable "secops_enable_osv_lookup" {
+  description = "Allow the serenity-agent-secops sub-agent to query the public read-only OSV.dev vulnerability API to verify CVEs and fixed versions (set to false in air-gapped VPCs)"
   type        = bool
   default     = true
 }

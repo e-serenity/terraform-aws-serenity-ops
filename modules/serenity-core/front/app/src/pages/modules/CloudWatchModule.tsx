@@ -46,7 +46,7 @@ export const CloudWatchModule: React.FC<CloudWatchModuleProps> = ({ setCurrentTa
                 rel="noreferrer"
                 className="text-xs font-mono text-slate-400 hover:text-violet-300 transition-colors"
               >
-                e-serenity/serenity-ops/aws//modules/serenity-cloudwatch v0.1.4
+                e-serenity/serenity-ops/aws//modules/serenity-cloudwatch v0.1.5
               </a>
             </div>
             <h1 className="text-2xl font-bold text-white tracking-tight">

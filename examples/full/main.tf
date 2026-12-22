@@ -19,7 +19,7 @@ locals {
 }
 
 ################################################################################
-# Serenity-Ops Full Suite (Core Hub + Web Console + Bot + CloudWatch + SES)
+# Serenity-Ops Full Suite (Core Hub + Web Console + Bot + CloudWatch + SecOps + SES)
 ################################################################################
 
 module "serenity_ops" {
@@ -88,6 +88,10 @@ module "serenity_ops" {
       }
     }
   }
+
+  # Serenity-SecOps Module (CVE Triage Sub-Agent & Dedicated DynamoDB Table)
+  enable_secops       = true
+  secops_enable_agent = true
 
   # Serenity-SES Module
   enable_ses                   = true

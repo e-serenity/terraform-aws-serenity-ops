@@ -7,6 +7,7 @@ import { Topology } from './pages/Topology';
 import { BotModule } from './pages/modules/BotModule';
 import { SESModule } from './pages/modules/SESModule';
 import { CloudWatchModule } from './pages/modules/CloudWatchModule';
+import { SecOpsModule } from './pages/modules/SecOpsModule';
 import { FinOpsModule } from './pages/modules/FinOpsModule';
 import { TeaserModule } from './pages/modules/TeaserModule';
 
@@ -30,6 +31,8 @@ const AppShell: React.FC = () => {
         return <SESModule setCurrentTab={setCurrentTab} />;
       case 'serenity-cloudwatch':
         return <CloudWatchModule setCurrentTab={setCurrentTab} />;
+      case 'serenity-secops':
+        return <SecOpsModule setCurrentTab={setCurrentTab} />;
       case 'serenity-iam':
         return <TeaserModule moduleId="serenity-iam" />;
       case 'serenity-finops':

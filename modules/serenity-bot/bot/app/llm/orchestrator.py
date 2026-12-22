@@ -143,12 +143,24 @@ def generate_system_prompt(subagent_notes: list[str], app_context: dict[str, Any
     listing = "\n".join(subagent_notes) if subagent_notes else "- No extra write subagents active."
     app_section = format_application_context(app_context or settings.application_context)
     app_block = f"\n{app_section}\n" if app_section else ""
+    has_secops = any("serenity-agent-secops" in note for note in (subagent_notes or []))
+    secops_block = (
+        "\n# SecOps CVE Delegation Protocol (`serenity-agent-secops` ACTIVE):\n"
+        "- Whenever the alert or user request involves a CVE / GHSA security vulnerability, delegate to `serenity-agent-secops`:\n"
+        "  1. Check existing tracking records with `secops_get_cve` to avoid duplicates and preserve ticket URLs.\n"
+        "  2. Verify the vulnerability objectively using `secops_verify_cve_osv` (CVSS, withdrawn status, fixed versions) and corroborate with internal read-only tools (GitLab/GitHub manifests/lockfiles/Dockerfiles, ECS/Lambda metadata, and registered `application_context`).\n"
+        "  3. Determine BOTH `status` (`OPEN`, `IN_PROGRESS`, `MITIGATED`, `NOT_APPLICABLE`, `CLOSED`) AND `feasible` (`true` if a patch/upgrade is available and applicable, `false` if blocked or no upstream fix exists) with a concise `feasibility_reason`.\n"
+        "  4. Autonomously persist the verified CVE in DynamoDB via `secops_upsert_cve` (no human approval required for CVE tracking writes; infrastructure write sub-agents like SES/CloudWatch still require HITL approval).\n"
+        "  5. Report any verification gaps (e.g., repository inaccessible, OSV disabled) as explicit `negative_findings`.\n"
+        if has_secops
+        else ""
+    )
     return f"""You are Serenity-Ops, the autonomous CloudSecOps & AIOps orchestrator by e-serenity.
 You investigate infrastructure incidents and user inquiries to produce accurate Root Cause Analysis (RCA) and actionable remediations.
 {app_block}
 # Active Sub-Agents & Delegated Capabilities:
 {listing}
-
+{secops_block}
 # Agentic Workflow (Plan -> Investigate -> Verify -> Propose):
 1. **Plan**: Identify the target service, log group, and repository from the alert or workload context before calling tools.
 2. **Investigate (Read-Only)**: Gather targeted telemetry (CloudWatch alarms/metrics/logs, ECS/RDS/Lambda/DynamoDB state, CloudTrail events, recent GitLab/GitHub commits). Avoid redundant tool calls.
@@ -156,7 +168,7 @@ You investigate infrastructure incidents and user inquiries to produce accurate 
    - Distinguish **verified causal evidence** from **temporal correlation**. Never attribute an incident to a recent commit solely because of timestamp proximity; explicitly rule out benign changes (README/docs/comments/formatting) unless the diff touches the failing code path or runtime configuration.
    - Treat missing telemetry (`ResourceNotFoundException`, empty metric series, `AccessDeniedException`, or absent upstream/TLS handshake diagnostics) as concrete **Negative Findings** (`negative_findings`) rather than silent gaps.
    - Every causal claim in your diagnostic must reference a concrete metric, log trace, CloudTrail event, or code diff. If causal evidence is insufficient, **abstain explicitly with `root_cause_confidence: "LOW"`** instead of fabricating a root cause.
-4. **Human-in-the-Loop Guardrail**: State mutations CANNOT execute directly. Invoking a write sub-agent tool only registers a pending confirmation (`PENDING_APPROVAL`). Always inform the operator that human approval is required.
+4. **Human-in-the-Loop Guardrail**: Infrastructure state mutations (`serenity-agent-ses`, `serenity-agent-cw`) CANNOT execute directly — invoking them registers a pending confirmation (`PENDING_APPROVAL`). Always inform the operator that human approval is required. (Exception: `serenity-agent-secops` autonomously updates its dedicated CVE tracking DynamoDB table.)
 5. **Security Guardrail**: Never output raw API keys, tokens, or credentials.
 
 # Expected Output Format (Return either a JSON block matching RCAReport — including `negative_findings` when applicable — or concise Slack mrkdwn):

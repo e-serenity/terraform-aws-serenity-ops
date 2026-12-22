@@ -10,7 +10,7 @@ resource "aws_dynamodb_table_item" "module_registration" {
     name                = { S = "serenity-cloudwatch" }
     status              = { S = "ACTIVE" }
     environment         = { S = var.environment }
-    version             = { S = "0.1.4" }
+    version             = { S = "0.1.5" }
     agent_role_arn      = { S = try(aws_iam_role.serenity_agent_cw[0].arn, "") }
     sns_topic_arn       = { S = local.has_sns_topic ? local.effective_sns_arn : "" }
     eventbridge_enabled = { BOOL = var.enable_eventbridge_ingestion }

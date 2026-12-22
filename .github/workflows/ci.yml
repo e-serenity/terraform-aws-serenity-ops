@@ -57,6 +57,12 @@ jobs:
           terraform init -backend=false
           terraform validate
 
+      - name: Validate serenity-secops module
+        working-directory: modules/serenity-secops
+        run: |
+          terraform init -backend=false
+          terraform validate
+
       - name: Validate examples/full
         working-directory: examples/full
         run: |

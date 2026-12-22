@@ -52,14 +52,19 @@ flowchart TB
 
         subgraph Agents["🔐 Scoped Domain Sub-Agents (IAM Roles)"]
             CW_AGENT["serenity-agent-cw\n(List, create & delete alarms\nTag: ManagedBy=serenity-ops)"]
+            SECOPS_AGENT["serenity-agent-secops\n(Autonomous CVE Verification\n& Dedicated CVE DynamoDB Table)"]
             SES_AGENT["serenity-agent-ses\n(Suppression List & DNS\nTag: ManagedBy=serenity-ops)"]
+            CVE_DDB[("Dedicated CVE Table\nsecops-cves")]
+            SECOPS_AGENT <--> CVE_DDB
         end
 
         CW_ROUTER --> DDB
         BOT <--> DDB
         BOT -. "AssumeRole (Slack HITL Approval)" .-> CW_AGENT
+        BOT -. "AssumeRole (Autonomous CVE Triage)" .-> SECOPS_AGENT
         BOT -. "AssumeRole (Slack HITL Approval)" .-> SES_AGENT
         API_LAMBDA -. "AssumeRole (Web HITL · RoleSessionName)" .-> CW_AGENT
+        API_LAMBDA -. "AssumeRole (Read CVE Dashboard)" .-> SECOPS_AGENT
         API_LAMBDA -. "AssumeRole (Web HITL · RoleSessionName)" .-> SES_AGENT
     end
 
@@ -75,7 +80,7 @@ flowchart TB
 ```text
 terraform-aws-serenity-ops/
 ├── .github/workflows/ci.yml                # Automated CI: Terraform fmt/validate/test, TFLint, Trivy, Pytest & Frontend build
-├── main.tf / variables.tf / outputs.tf     # Composable Root Module (enable_core / enable_bot / enable_cloudwatch / enable_ses)
+├── main.tf / variables.tf / outputs.tf     # Composable Root Module (enable_core / enable_bot / enable_cloudwatch / enable_secops / enable_ses)
 ├── versions.tf                             # Terraform >= 1.10 & required providers (aws, archive, random)
 ├── modules/
 │   ├── serenity-core/                      # Serverless Core Hub & Live Web Console ($0/hr idle)
@@ -90,6 +95,9 @@ terraform-aws-serenity-ops/
 │   ├── serenity-cloudwatch/                # Independently deployable AWS CloudWatch Alarm Governance module
 │   │   ├── main.tf / hub.tf / agent-role.tf# EventBridge Alarm Rule, SNS, Declarative Alarms, Hub Sync & Scoped IAM
 │   │   └── lambda/alarm-router/index.py    # Python 3.12 ARM64 Hub state sync & Slack Block Kit RCA router
+│   ├── serenity-secops/                    # Independently deployable SecOps CVE Triage & Tracking module ($0/hr idle)
+│   │   ├── dynamodb.tf / hub.tf            # Dedicated CVE DynamoDB table (GSIs + History) & Hub Auto-Discovery
+│   │   └── agent-role.tf                   # Scoped IAM role serenity-agent-secops (CVE table only, zero infra access)
 │   └── serenity-ses/                       # Independently deployable AWS SES v2 Reputation module
 │       ├── main.tf / hub.tf / agent-role.tf# Optional Dedicated IP Pool, SNS/SQS+DLQ, Hub Auto-Discovery & Scoped IAM
 │       └── lambda/store-reports/index.js   # Node.js 26 ARM64 (AWS SDK v3) Bounce/Complaint processor
@@ -129,7 +137,7 @@ terraform-aws-serenity-ops/
 
 ## Network & Cost Architecture
 
-Because **`serenity-core`, `serenity-cloudwatch`, and `serenity-ses` (default shared IP mode) are 100% serverless** (`DynamoDB PAY_PER_REQUEST` + `Private S3` + `CloudFront OAC` + `AWS Cognito Free Tier` + `EventBridge / SNS / SQS` + `ARM64 Lambda`), deploying the Core Hub, Web Console, and domain governance modules requires no VPC, NAT Gateway, or ECS cluster ($0.00/hour idle cost).
+Because **`serenity-core`, `serenity-cloudwatch`, `serenity-secops`, and `serenity-ses` (default shared IP mode) are 100% serverless** (`DynamoDB PAY_PER_REQUEST` + `Private S3` + `CloudFront OAC` + `AWS Cognito Free Tier` + `EventBridge / SNS / SQS` + `ARM64 Lambda`), deploying the Core Hub, Web Console, and domain governance modules requires no VPC, NAT Gateway, or ECS cluster ($0.00/hour idle cost).
 
 Networking and compute resources are provisioned only when you deploy `serenity-bot`:
 
@@ -139,9 +147,9 @@ Networking and compute resources are provisioned only when you deploy `serenity-
    When you provide an existing `cluster_arn` (with `capacity_provider_name` and `subnet_ids`), `serenity-bot` skips VPC, NAT Gateway, VPC Endpoint, and ECS cluster creation, and runs the bot service directly inside your cluster.
 3. **Bring-Your-Own VPC (`cluster_arn = ""`, `create_vpc = false`):**
    Provisions the `serenity-bot` ECS Managed Instances cluster and VPC Endpoints inside your existing `existing_vpc_id` and `subnet_ids`.
-4. **Container Image (Pinned `:0.1.4` Image vs Private AWS ECR):**
-   - **By default (`create_ecr_repository = false`):** `serenity-bot` pulls `ghcr.io/e-serenity/serenity-bot:0.1.4` so `terraform apply` works out of the box with a reproducible SemVer tag without a local Docker build step.
-   - **For production (`create_ecr_repository = true`):** Terraform provisions a private `aws_ecr_repository` in your AWS account and points ECS to it so you do not depend on an external registry. See the **[`modules/serenity-bot` guide](../modules/serenity-bot/README.md#container-image-default-014-vs-private-aws-ecr-recommended-for-production)** for the `docker buildx build --platform linux/arm64` commands to build and push your image.
+4. **Container Image (Pinned `:0.1.5` Image vs Private AWS ECR):**
+   - **By default (`create_ecr_repository = false`):** `serenity-bot` pulls `ghcr.io/e-serenity/serenity-bot:0.1.5` so `terraform apply` works out of the box with a reproducible SemVer tag without a local Docker build step.
+   - **For production (`create_ecr_repository = true`):** Terraform provisions a private `aws_ecr_repository` in your AWS account and points ECS to it so you do not depend on an external registry. See the **[`modules/serenity-bot` guide](../modules/serenity-bot/README.md#container-image-default-015-vs-private-aws-ecr-recommended-for-production)** for the `docker buildx build --platform linux/arm64` commands to build and push your image.
 
 ---
 

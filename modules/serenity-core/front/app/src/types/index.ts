@@ -108,3 +108,36 @@ export interface AuthUser {
   groups: string[];
   canWrite: boolean;
 }
+
+export type CVESeverity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+export type CVEStatus = 'OPEN' | 'IN_PROGRESS' | 'MITIGATED' | 'NOT_APPLICABLE' | 'CLOSED';
+export type CVEServiceType = 'app' | 'infra' | 'platform' | 'other';
+
+export interface SecOpsCVE {
+  id: string;
+  cveId: string;
+  service: string;
+  serviceType: CVEServiceType;
+  severity: CVESeverity;
+  status: CVEStatus;
+  feasible: boolean;
+  feasibilityReason: string;
+  packageName?: string;
+  installedVersion?: string;
+  fixedVersion?: string;
+  ticketUrls: string[];
+  source: string;
+  verificationSummary: string;
+  negativeFindings?: string[];
+  firstSeen: string;
+  updatedAt: string;
+  closedAt?: string;
+  updatedBy: string;
+}
+
+export interface SecOpsHistoryPoint {
+  date: string;
+  total: number;
+  new: number;
+  closed: number;
+}
